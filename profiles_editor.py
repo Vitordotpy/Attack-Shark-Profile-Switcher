@@ -54,7 +54,42 @@ TK_TO_HID = {
     "Control_R": "RCTRL", "Shift_R": "RSHIFT", "Alt_R": "RALT", "ISO_Level3_Shift": "RALT",
     "Win_R": "RWIN", "Super_R": "RWIN",
 }
-MACRO_BUTTONS = [("forward", "Lateral da frente"), ("backward", "Lateral de tras")]
+# Remappable buttons (sharkctl.X6_MACRO_SLOTS), with their label and factory function.
+MACRO_BUTTONS = [("forward", "Lateral da frente"), ("backward", "Lateral de tras"),
+                 ("right", "Botao direito"), ("middle", "Botao do meio (roda)"),
+                 ("dpi_up", "Botao DPI +"), ("dpi_down", "Botao DPI -")]
+BUTTON_DEFAULT = {"forward": "forward", "backward": "backward", "right": "right",
+                  "middle": "middle", "dpi_up": "dpi_up", "dpi_down": "dpi_down"}
+# Button functions, in sharkctl.X6_FUNCTIONS order (source text, translated when shown).
+FUNCTION_NAMES = {
+    "left": "Clique esquerdo", "right": "Clique direito", "middle": "Clique do meio",
+    "forward": "Avancar (lateral)", "backward": "Voltar (lateral)",
+    "double_click": "Clique duplo", "fire": "Tiro rapido (Fire)",
+    "scroll_up": "Rolar para cima", "scroll_down": "Rolar para baixo",
+    "dpi_cycle": "DPI: trocar estagio", "dpi_up": "DPI +", "dpi_down": "DPI -",
+    "play_pause": "Midia: tocar / pausar", "next_track": "Midia: proxima faixa",
+    "prev_track": "Midia: faixa anterior", "stop": "Midia: parar",
+    "volume_up": "Volume +", "volume_down": "Volume -", "mute": "Mudo",
+    "media_player": "Abrir o player de midia",
+    "browser_back": "Navegador: voltar", "browser_forward": "Navegador: avancar",
+    "browser_refresh": "Navegador: atualizar", "browser_home": "Navegador: pagina inicial",
+    "browser_search": "Navegador: pesquisar", "browser_stop": "Navegador: parar",
+    "email": "Abrir o e-mail", "calculator": "Abrir a calculadora",
+    "my_computer": "Abrir Este Computador",
+    "copy": "Copiar (Ctrl+C)", "paste": "Colar (Ctrl+V)", "cut": "Recortar (Ctrl+X)",
+    "undo": "Desfazer (Ctrl+Z)", "select_all": "Selecionar tudo (Ctrl+A)",
+    "save": "Salvar (Ctrl+S)", "find": "Procurar (Ctrl+F)",
+    "show_desktop": "Mostrar a area de trabalho (Win+D)",
+    "close_window": "Fechar janela (Alt+F4)", "lock_pc": "Bloquear o PC (Win+L)",
+    "screenshot": "Captura de tela (Win+Shift+S)",
+    "task_manager": "Gerenciador de tarefas (Ctrl+Shift+Esc)",
+    "off": "Desativado",
+}
+SHORTCUT_LABEL = "Atalho de teclado..."
+MACRO_LABEL = "Macro (aba Macros)"
+MACRO_MODE_NAMES = ["Tocar N vezes por clique", "Tocar ate apertar uma tecla",
+                    "Tocar enquanto segurar"]
+SHORTCUT_KEYS = [k for k, code in sharkctl.HID_KEYS.items() if code < 0xE0]
 
 
 def tk_key_to_hid(keysym: str) -> str | None:
@@ -92,7 +127,11 @@ class App:
         self._game_idx = int(self.full.get("game_profile", 2)) - 1
         self.cur = 0
         self.macros = {b: (self.full.get("macros") or {}).get(b) for b, _l in MACRO_BUTTONS}
-        self._macros_loaded = json.dumps(self.macros, sort_keys=True)
+        try:
+            self.buttons = sharkctl.validate_buttons(self.full.get("buttons"))
+        except ValueError:
+            self.buttons = {}
+        self._macros_loaded = self._device_snapshot(self.macros, self.buttons)
         self.recording = False
         self._ui = queue.Queue()     # callbacks from worker threads
 
@@ -154,11 +193,13 @@ class App:
         self.nb.grid(row=1, column=0, sticky="nsew", padx=22)
         self.tab_profiles = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_games = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
+        self.tab_buttons = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_macros = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_logs = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_about = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.nb.add(self.tab_profiles, text=_("Perfis"))
         self.nb.add(self.tab_games, text=_("Jogos"))
+        self.nb.add(self.tab_buttons, text=_("Botoes"))
         self.nb.add(self.tab_macros, text=_("Macros"))
         self.nb.add(self.tab_logs, text=_("Logs"))
         self.nb.add(self.tab_about, text=_("Sobre"))
@@ -166,6 +207,7 @@ class App:
         self._build_profiles(self._scrolled(self.tab_profiles))
         self._build_games(self._scrolled(self.tab_games))
         self._build_macros(self._scrolled(self.tab_macros))
+        self._build_buttons(self._scrolled(self.tab_buttons))
         self._build_logs(self._scrolled(self.tab_logs))
         self._build_about(self._scrolled(self.tab_about))
 
@@ -382,6 +424,133 @@ class App:
                                      style="Ghost.TButton", command=self.detect_games)
         self.detect_btn.grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 0))
 
+    # -- buttons tab ------------------------------------------------------
+
+    def _build_buttons(self, tab: ttk.Frame) -> None:
+        tab.columnconfigure(0, weight=1)
+        c = card(tab, row=0, column=0, sticky="nsew", padx=8, pady=8)
+        c.columnconfigure(2, weight=1)
+        ttk.Label(c, text=_("O que cada botao faz"), style="Section.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(c, text=_("Fica gravado no proprio mouse e vale para todos os perfis."),
+                  style="CardMuted.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(2, 12))
+        self._fn_ids = list(FUNCTION_NAMES)
+        self._fn_labels = [_(FUNCTION_NAMES[f]) for f in self._fn_ids]
+        choices = self._fn_labels + [_(SHORTCUT_LABEL), _(MACRO_LABEL)]
+        self.btn_rows = {}
+        for r, (key, label) in enumerate(MACRO_BUTTONS, start=2):
+            ttk.Label(c, text=_(label), style="Card.TLabel").grid(row=r, column=0, sticky="w",
+                                                                  padx=(0, 14), pady=5)
+            var = tk.StringVar()
+            combo = ttk.Combobox(c, textvariable=var, values=choices, state="readonly", width=34)
+            combo.grid(row=r, column=1, sticky="w", pady=5)
+            combo.bind("<<ComboboxSelected>>", lambda _e, b=key: self._button_chosen(b))
+            combo.bind("<MouseWheel>", lambda _e: "break")   # don't change it while scrolling the tab
+            sc = ttk.Frame(c, style="Card.TFrame")
+            sc.grid(row=r, column=2, sticky="w", padx=(12, 0))
+            mods = {}
+            for m, text in (("CTRL", "Ctrl"), ("SHIFT", "Shift"), ("ALT", "Alt"), ("WIN", "Win")):
+                mv = tk.BooleanVar()
+                ttk.Checkbutton(sc, text=text, variable=mv,
+                                command=lambda b=key: self._shortcut_changed(b)).pack(side="left", padx=(0, 6))
+                mods[m] = mv
+            ttk.Label(sc, text="+", style="CardMuted.TLabel").pack(side="left", padx=(0, 6))
+            kv = tk.StringVar()
+            kc = ttk.Combobox(sc, textvariable=kv, values=SHORTCUT_KEYS, state="readonly", width=11)
+            kc.pack(side="left")
+            kc.bind("<<ComboboxSelected>>", lambda _e, b=key: self._shortcut_changed(b))
+            kc.bind("<MouseWheel>", lambda _e: "break")
+            self.btn_rows[key] = {"var": var, "frame": sc, "mods": mods, "key": kv}
+        last = len(MACRO_BUTTONS) + 2
+        ttk.Label(c, text=_("O clique esquerdo nao pode ser trocado, para o mouse nunca ficar sem ele."),
+                  style="CardMuted.TLabel").grid(row=last, column=0, columnspan=3, sticky="w", pady=(14, 0))
+        bar = ttk.Frame(c, style="Card.TFrame")
+        bar.grid(row=last + 1, column=0, columnspan=3, sticky="ew", pady=(14, 0))
+        bar.columnconfigure(0, weight=1)
+        self.buttons_hint = ttk.Label(bar, text="", style="CardMuted.TLabel")
+        self.buttons_hint.grid(row=0, column=0, sticky="w")
+        ttk.Button(bar, text=_("Restaurar padrao"), style="Ghost.TButton",
+                   command=self.buttons_reset).grid(row=0, column=1, padx=(0, 8))
+        ttk.Button(bar, text=_("Enviar para o mouse"), style="Accent.TButton",
+                   command=self.send_macros).grid(row=0, column=2)
+        for key, _l in MACRO_BUTTONS:
+            self._button_render(key)
+
+    def _macro_active(self, button: str) -> bool:
+        m = self.macros.get(button) or {}
+        return bool(m.get("enabled")) and bool(m.get("events"))
+
+    def _button_render(self, button: str) -> None:
+        row = self.btn_rows[button]
+        value = self.buttons.get(button, BUTTON_DEFAULT[button])
+        m = self.macros.get(button) or {}
+        if m.get("enabled"):
+            row["var"].set(_(MACRO_LABEL))
+        elif isinstance(value, dict):
+            row["var"].set(_(SHORTCUT_LABEL))
+        else:
+            row["var"].set(self._fn_labels[self._fn_ids.index(value)])
+        if isinstance(value, dict) and not m.get("enabled"):
+            mods = {str(x).upper() for x in value.get("mods") or []}
+            for name, mv in row["mods"].items():
+                mv.set(name in mods)
+            row["key"].set(str(value.get("key", "")).upper())
+            row["frame"].grid()
+        else:
+            row["frame"].grid_remove()
+
+    def _button_chosen(self, button: str) -> None:
+        label = self.btn_rows[button]["var"].get()
+        m = dict(self.macros.get(button) or {"enabled": False, "loops": 1, "events": []})
+        if label == _(MACRO_LABEL):
+            m["enabled"] = True
+            self.macros[button] = m
+            if not m.get("events"):
+                # nothing recorded yet: take them to the Macros tab, on this button
+                self.v_macro_btn.set(button)
+                self._macro_load()
+                self.nb.select(self.tab_macros)
+                self.macro_hint.config(text=_("Clique em Gravar e aperte as teclas: o programa "
+                                              "guarda as teclas e o tempo entre elas."),
+                                       foreground=ACCENT_HI)
+        else:
+            if m.get("enabled"):
+                m["enabled"] = False
+                self.macros[button] = m
+            if label == _(SHORTCUT_LABEL):
+                if not isinstance(self.buttons.get(button), dict):
+                    self.buttons[button] = {"mods": ["CTRL"], "key": "C"}
+            else:
+                fn = self._fn_ids[self._fn_labels.index(label)]
+                if fn == BUTTON_DEFAULT[button]:
+                    self.buttons.pop(button, None)
+                else:
+                    self.buttons[button] = fn
+        if self.v_macro_btn.get() == button:
+            self._macro_load()
+        self._button_render(button)
+        self._set_dirty(True)
+
+    def _shortcut_changed(self, button: str) -> None:
+        row = self.btn_rows[button]
+        self.buttons[button] = {"mods": [n for n, mv in row["mods"].items() if mv.get()],
+                                "key": row["key"].get() or "C"}
+        self._set_dirty(True)
+
+    def buttons_reset(self) -> None:
+        self.buttons = {}
+        for key, _l in MACRO_BUTTONS:
+            m = self.macros.get(key)
+            if m and m.get("enabled"):
+                self.macros[key] = dict(m, enabled=False)
+            self._button_render(key)
+        self._macro_load()
+        self._set_dirty(True)
+
+    @staticmethod
+    def _device_snapshot(macros: dict, buttons: dict) -> str:
+        return json.dumps({"macros": macros, "buttons": buttons}, sort_keys=True)
+
     # -- macros tab -------------------------------------------------------
 
     def _build_macros(self, tab: ttk.Frame) -> None:
@@ -405,15 +574,21 @@ class App:
         self.v_macro_on = tk.BooleanVar()
         ttk.Checkbutton(side, text=_("Usar macro neste botao"), variable=self.v_macro_on,
                         command=self._macro_store).grid(sticky="w", pady=(18, 0))
-        ttk.Label(side, text=_("Repetir"), style="Card.TLabel").grid(sticky="w", pady=(14, 0))
+        ttk.Label(side, text=_("Como repetir"), style="Card.TLabel").grid(sticky="w", pady=(14, 0))
+        self.v_macro_mode = tk.StringVar()
+        mode = ttk.Combobox(side, textvariable=self.v_macro_mode, state="readonly", width=30,
+                            values=[_(n) for n in MACRO_MODE_NAMES])
+        mode.grid(sticky="w", pady=(4, 0))
+        mode.bind("<<ComboboxSelected>>", lambda _e: self._macro_store())
+        mode.bind("<MouseWheel>", lambda _e: "break")
+        ttk.Label(side, text=_("Repetir"), style="Card.TLabel").grid(sticky="w", pady=(10, 0))
         self.v_macro_loops = tk.StringVar(value="1")
         loops = ttk.Spinbox(side, from_=1, to=255, textvariable=self.v_macro_loops, width=6,
                             command=self._macro_store)
         loops.grid(sticky="w", pady=(4, 0))
         loops.bind("<KeyRelease>", lambda _e: self._macro_store())
         ttk.Label(side, text=_("vezes a cada clique"), style="CardMuted.TLabel").grid(sticky="w")
-        ttk.Label(side, text=_("Sem macro, o botao faz a funcao normal dele (avancar / voltar "
-                               "no navegador)."),
+        ttk.Label(side, text=_("Sem macro, o botao faz a funcao escolhida na aba Botoes."),
                   style="CardMuted.TLabel", wraplength=200, justify="left").grid(sticky="w", pady=(18, 0))
 
         main = card(tab, row=0, column=1, sticky="nsew", padx=(4, 8), pady=8)
@@ -474,8 +649,11 @@ class App:
 
     def _macro_load(self) -> None:
         m = self._macro_current()
-        self.v_macro_on.set(bool(m.get("enabled")) and bool(m.get("events")))
+        self.v_macro_on.set(bool(m.get("enabled")))
         self.v_macro_loops.set(str(m.get("loops", 1)))
+        modes = sharkctl.X6_MACRO_MODES
+        mode = m.get("mode") if m.get("mode") in modes else "times"
+        self.v_macro_mode.set(_(MACRO_MODE_NAMES[modes.index(mode)]))
         self._macro_render(m.get("events", []))
 
     def _macro_render(self, events: list) -> None:
@@ -494,8 +672,13 @@ class App:
             m["loops"] = max(1, min(255, int(self.v_macro_loops.get())))
         except ValueError:
             m["loops"] = 1
+        names = [_(n) for n in MACRO_MODE_NAMES]
+        label = self.v_macro_mode.get()
+        m["mode"] = sharkctl.X6_MACRO_MODES[names.index(label)] if label in names else "times"
         m["enabled"] = bool(self.v_macro_on.get())
         self.macros[self.v_macro_btn.get()] = m
+        if hasattr(self, "btn_rows"):
+            self._button_render(self.v_macro_btn.get())
         self._set_dirty(True)
 
     def _macro_switch(self) -> None:
@@ -600,7 +783,8 @@ class App:
                 messagebox.showerror(_title(), _("A macro do botao '{button}' nao tem passos.", button=_(label)))
                 return None
             try:
-                clean = sharkctl.validate_macro(m) if m.get("events") else {"loops": m.get("loops", 1), "events": []}
+                clean = (sharkctl.validate_macro(m) if m.get("events")
+                         else {"loops": m.get("loops", 1), "mode": m.get("mode", "times"), "events": []})
             except ValueError as exc:
                 self.nb.select(self.tab_macros)
                 messagebox.showerror(_title(), _("Configuracao invalida: {exc}", exc=exc))
@@ -609,16 +793,19 @@ class App:
         return out
 
     def send_macros(self, macros: dict | None = None, quiet: bool = False) -> bool:
+        """Send the button functions and the macros to the mouse."""
         macros = macros if macros is not None else self._collect_macros()
         if macros is None:
             return False
         try:
-            sharkctl.x6_apply_macros(macros)
-        except HidError as exc:
+            sharkctl.x6_apply_macros(macros, buttons=self.buttons)
+        except (HidError, ValueError) as exc:
             if not quiet:
                 messagebox.showerror(_title(), _("Nao consegui falar com o mouse:\n{exc}", exc=exc))
             return False
         self.macro_hint.config(text=_("\u2714  Macros enviadas para o mouse."), foreground=GREEN)
+        self.buttons_hint.config(text=_("\u2714  Botoes enviados para o mouse."), foreground=GREEN)
+        self._macros_loaded = self._device_snapshot(macros, self.buttons)
         return True
 
     # -- logs tab ---------------------------------------------------------
@@ -1230,6 +1417,7 @@ class App:
         full["games"] = list(self.games)
         full["check_updates"] = bool(self.v_check_updates.get())
         full["macros"] = macros
+        full["buttons"] = dict(self.buttons)
         language = self._lang_codes[self._lang_names.index(self.v_lang.get())]
         full["language"] = language
         tmp = self.config_path + ".tmp"
@@ -1242,11 +1430,9 @@ class App:
             return False
         self.dirty = False
         self.status.config(text=_("✔  Salvo. O switcher aplica em ate 2 segundos."), foreground=GREEN)
-        snapshot = json.dumps(macros, sort_keys=True)
+        snapshot = self._device_snapshot(macros, self.buttons)
         if snapshot != self._macros_loaded and sharkctl.find_x6() is not None:
-            if self.send_macros(macros, quiet=True):
-                self._macros_loaded = snapshot
-            else:
+            if not self.send_macros(macros, quiet=True):
                 self.status.config(text=_("Salvo, mas as macros nao chegaram ao mouse. Use "
                                           "'Enviar macros para o mouse' com ele conectado."),
                                    foreground=AMBER)

@@ -6,7 +6,7 @@ Troca o perfil do mouse Attack Shark sozinho: quando você abre um jogo, o
 mouse vai para o perfil de jogo (ex.: 1000 Hz, DPI de mira); quando fecha,
 volta para o perfil do dia a dia (ex.: 500 Hz, para economizar bateria).
 Fica um ícone na bandeja do sistema, uma tela de configurações com abas para
-perfis (com iluminação), jogos, macros, logs e atualizações, e o programa se
+perfis (com iluminação), jogos, botões, macros, logs e atualizações, e o programa se
 atualiza sozinho. Disponível em **português, inglês, espanhol, chinês, japonês e russo**.
 
 > **English:** automatic, game-aware profile switcher for Attack Shark mice.
@@ -14,7 +14,7 @@ atualiza sozinho. Disponível em **português, inglês, espanhol, chinês, japon
 > `config.json` and sent to the mouse on each switch), on **Windows** (one-file
 > installer, self-updating) and **Linux** (`install.sh`). Includes a settings
 > window to create and edit profiles (with RGB lighting), manage the games list,
-> record macros for the side buttons and watch logs. Portuguese, English,
+> remap the buttons, record macros and watch logs. Portuguese, English,
 > Spanish, Chinese, Japanese and Russian.
 > Fork of [alexandrewillame/Attack-Shark-Profile-Switcher](https://github.com/alexandrewillame/Attack-Shark-Profile-Switcher).
 
@@ -30,8 +30,9 @@ Attack Shark **não precisa ficar aberto**.
 
 No X6, cada perfil define: DPI, polling rate, tempo de resposta do clique,
 tempo até dormir, ripple control, angle snap e a **iluminação** (efeito, cor,
-brilho e velocidade). Os botões laterais do X6 também podem tocar **macros** de
-teclado, e o programa mostra a **bateria** do X6. Não é preciso configurar nada no software oficial.
+brilho e velocidade). Os botões do X6 podem ser **remapeados** (mídia, DPI,
+navegador, atalhos de teclado...) ou tocar **macros** de teclado, e o programa
+mostra a **bateria** do X6. Não é preciso configurar nada no software oficial.
 
 ## Instalação no Windows
 
@@ -108,7 +109,7 @@ jogos nativos, pelo nome do processo.
 ## Tela de configurações
 
 Clique no ícone da bandeja (ou botão direito > **Configurações**). A tela tem
-cinco abas:
+seis abas:
 
 - **Perfis**: criar, duplicar, reordenar e remover perfis, e editar DPI,
   polling, resposta do clique, tempo até dormir, ripple, angle snap e a
@@ -118,10 +119,16 @@ cinco abas:
   botão de DPI.
 - **Jogos**: lista de executáveis que ativam o perfil de jogo. Dá para
   adicionar na mão ou usar **Detectar jogos instalados** (Steam e Epic).
-- **Macros** (X6): escolha o botão lateral (da frente ou de trás), clique em
-  **Gravar** e aperte as teclas; o programa guarda as teclas e o tempo entre
-  elas. Dá para ajustar a espera de cada passo, quantas vezes a macro repete,
-  e **Enviar para o mouse**. As macros ficam gravadas no próprio mouse.
+- **Botões** (X6): escolha o que cada botão faz: cliques, clique duplo, tiro
+  rápido, rolagem, DPI, mídia (tocar/pausar, volume, faixas), navegador, abrir
+  calculadora/e-mail, atalhos prontos (copiar, colar, Win+D, Alt+F4...) ou um
+  **atalho de teclado** qualquer (Ctrl/Shift/Alt/Win + tecla), ou **Macro**.
+  Vale para os botões direito, do meio, laterais e DPI +/-; o clique esquerdo
+  não muda, para o mouse nunca ficar sem ele. Fica gravado no próprio mouse.
+- **Macros** (X6): escolha o botão, clique em **Gravar** e aperte as teclas; o
+  programa guarda as teclas e o tempo entre elas. Dá para ajustar a espera de
+  cada passo e como a macro toca (N vezes por clique, até apertar uma tecla ou
+  enquanto segurar o botão), e **Enviar para o mouse**.
 - **Logs**: atividade do programa ao vivo, colorida (trocas de perfil, jogos
   detectados, avisos e erros).
 - **Sobre**: versão instalada, **Verificar agora** e **Atualizar agora**, a
@@ -210,6 +217,11 @@ arquivo em UTF-8.
       { "key": "C",     "action": "release", "delay": 10 },
       { "key": "LCTRL", "action": "release", "delay": 10 } ] },
     "backward": null
+  },
+  "buttons": {
+    "dpi_up": "volume_up",
+    "dpi_down": "volume_down",
+    "middle": { "mods": ["CTRL", "SHIFT"], "key": "T" }
   }
 }
 ```
@@ -229,8 +241,10 @@ arquivo em UTF-8.
 | `x6.profiles[].led.mode` | `off`, `static`, `breathing`, `neon`, `color_breathing`, `static_dpi` ou `breathing_dpi` |
 | `x6.profiles[].led.color` | cor `#RRGGBB` (vale nos efeitos `static` e `breathing`) |
 | `x6.profiles[].led.brightness` / `speed` | brilho de 1 a 8; velocidade de 1 (lenta) a 5 (rápida) |
-| `macros.forward` / `macros.backward` | macro do botão lateral da frente / de trás, ou `null` para a função normal |
+| `macros.<botão>` | macro do botão (`forward`, `backward`, `right`, `middle`, `dpi_up`, `dpi_down`), ou `null` para a função da seção `buttons` |
 | `macros.*.loops` | quantas vezes a macro toca a cada clique (1 a 255) |
+| `macros.*.mode` | `times` (N vezes por clique), `until_key` (até apertar uma tecla) ou `hold` (enquanto segurar) |
+| `buttons.<botão>` | função do botão (mesmos nomes de `macros`); botões ausentes fazem a função de fábrica. Valores: `left`, `right`, `middle`, `forward`, `backward`, `double_click`, `fire`, `scroll_up`, `scroll_down`, `dpi_cycle`, `dpi_up`, `dpi_down`, `play_pause`, `next_track`, `prev_track`, `stop`, `volume_up`, `volume_down`, `mute`, `media_player`, `browser_back`, `browser_forward`, `browser_refresh`, `browser_home`, `browser_search`, `browser_stop`, `email`, `calculator`, `my_computer`, `copy`, `paste`, `cut`, `undo`, `select_all`, `save`, `find`, `show_desktop`, `close_window`, `lock_pc`, `screenshot`, `task_manager`, `off`, ou um atalho `{ "mods": ["CTRL", "SHIFT", "ALT", "WIN"], "key": "T" }` |
 | `macros.*.events` | até 50 passos: tecla (`A`-`Z`, `0`-`9`, `F1`-`F12`, `ENTER`, `SPACE`, `LCTRL`, `LSHIFT`...), `press`/`release` e a espera depois, em ms (10 a 1270) |
 | `language` | `auto` (idioma do sistema), `pt`, `en`, `es`, `zh`, `ja` ou `ru` |
 | `check_updates` | verificar atualizações sozinho (`true`/`false`) |
@@ -298,11 +312,15 @@ Quem tem a versão anterior recebe o aviso em até um dia, ou na hora pelo
   deep sleep (byte 3 = efeito, 4 = velocidade, 5 = brilho, 6-8 = cor). Perfis
   sem `led` usam o efeito de fábrica (cor do DPI, respirando). O motion sync não
   é alterado.
-- **X6, macros:** `0x08` é o mapa dos botões (o lateral da frente é a posição
-  7 e o de trás a 8; `12 00 <posição>` faz o botão tocar a macro) e `0x09`
-  leva a macro em três partes. Cada passo tem a ação (apertar/soltar), a espera
-  em unidades de 10 ms e o código de tecla USB. Enviar as macros devolve os
-  outros botões à função de fábrica.
+- **X6, botões e macros:** `0x08` é o mapa dos botões, 18 posições de 3 bytes
+  (1 esquerdo, 2 direito, 3 meio, 5 DPI+, 6 DPI-, 7 lateral da frente, 8 de
+  trás). Cada posição leva o código da função (`02` clique esquerdo... `1B`
+  volume +), `11 <modificadores> <tecla>` para um atalho (01 Ctrl, 02 Shift, 04
+  Alt, 08 Win) ou `12 00 <posição>` para tocar a macro. `0x09` leva a macro em
+  três partes: o byte 0 do bloco diz como ela toca (0 N vezes, 1 até uma tecla,
+  2 enquanto segura) e cada passo tem a ação (apertar/soltar), a espera em
+  unidades de 10 ms e o código de tecla USB. Os códigos foram capturados do app
+  oficial, uma função de cada vez.
 - **X6, bateria:** o mouse envia sozinho, cerca de uma vez por segundo, o
   relatório de entrada `0x03` na coleção de página `0x000A`:
   `03 10 40 <estado> <nível>`, com estado `01` = na bateria e `03` = carregando,

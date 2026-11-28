@@ -301,13 +301,49 @@ def x6_packets(profile: dict, stages: list[int]) -> list[bytes]:
 #                    to play, byte 25 = number of events, then 2 bytes per event
 #                    (bit 7 = release, bits 0-6 = delay after it in 10 ms units;
 #                    then the USB HID key code), and a 16-bit sum at 126-127.
+#                    Byte 0 = how it plays: 0 = N times per click, 1 = until any
+#                    key is pressed, 2 = while the button is held.
+#
+# Button map, captured from the vendor app (Button Settings, one change at a
+# time): physical button -> slot, and function -> 3-byte slot value.
+#   slots: 1 left, 2 right, 3 middle, 4 DPI cycle (not shown by the vendor app),
+#          5 DPI+ (button 6), 6 DPI- (button 7), 7 forward (button 4),
+#          8 backward (button 5); 9-18 are internal (wheel, unused).
+#   "11 <mods> <key>" is a key combination: mods 01 Ctrl, 02 Shift, 04 Alt, 08 Win.
 
 X6_BUTTON_DEFAULTS = [bytes.fromhex(h) for h in (
     "020000", "030000", "040000", "0d0000", "0e0000", "0f0000", "060000", "050000",
     "3c0000", "010000", "010000", "010000", "010000", "010000", "010000", "010000",
     "0a0000", "090000")]
-# Buttons that can hold a macro, and their slot (1-based) in the button map.
-X6_MACRO_SLOTS = {"forward": 7, "backward": 8}
+# Physical buttons (config.json names) and their slot (1-based) in the button map.
+X6_BUTTON_SLOTS = {"left": 1, "right": 2, "middle": 3, "forward": 7, "backward": 8,
+                   "dpi_up": 5, "dpi_down": 6}
+# Buttons that can be remapped or hold a macro: all but the left click, so the
+# mouse can never lose its main button.
+X6_MACRO_SLOTS = {b: s for b, s in X6_BUTTON_SLOTS.items() if b != "left"}
+X6_MACRO_MODES = ["times", "until_key", "hold"]
+X6_MODIFIERS = {"CTRL": 0x01, "SHIFT": 0x02, "ALT": 0x04, "WIN": 0x08}
+
+# Functions a button can have (config.json names), in the order the settings
+# window lists them. Key combinations are written as {"mods": [...], "key": K}.
+X6_FUNCTIONS = {name: bytes.fromhex(code) for name, code in (
+    ("left", "020000"), ("right", "030000"), ("middle", "040000"),
+    ("forward", "060000"), ("backward", "050000"), ("double_click", "070000"),
+    ("fire", "080000"), ("scroll_up", "090000"), ("scroll_down", "0a0000"),
+    ("dpi_cycle", "0d0000"), ("dpi_up", "0e0000"), ("dpi_down", "0f0000"),
+    ("play_pause", "180000"), ("next_track", "170000"), ("prev_track", "160000"),
+    ("stop", "190000"), ("volume_up", "1b0000"), ("volume_down", "1c0000"),
+    ("mute", "1a0000"), ("media_player", "150000"),
+    ("browser_back", "210000"), ("browser_forward", "200000"),
+    ("browser_refresh", "240000"), ("browser_home", "250000"),
+    ("browser_search", "260000"), ("browser_stop", "220000"),
+    ("email", "1e0000"), ("calculator", "1d0000"), ("my_computer", "230000"),
+    ("copy", "110106"), ("paste", "110119"), ("cut", "11011b"), ("undo", "11011d"),
+    ("select_all", "110104"), ("save", "110116"), ("find", "110109"),
+    ("show_desktop", "110807"), ("close_window", "11043d"), ("lock_pc", "11080f"),
+    ("screenshot", "110a16"), ("task_manager", "110329"),
+    ("off", "010000"),
+)}
 X6_MACRO_MAX_EVENTS = 50
 X6_MACRO_MAX_DELAY_MS = 1270
 
@@ -333,10 +369,14 @@ def _sum16(data: bytes) -> bytes:
 
 
 def validate_macro(macro: dict) -> dict:
-    """{"loops": 1-255, "events": [{"key", "action": press|release, "delay"}]}."""
+    """{"loops": 1-255, "mode": times|until_key|hold,
+        "events": [{"key", "action": press|release, "delay"}]}."""
     loops = int(macro.get("loops", 1))
     if not 1 <= loops <= 255:
         raise ValueError("macro loops must be 1-255")
+    mode = macro.get("mode") or "times"
+    if mode not in X6_MACRO_MODES:
+        raise ValueError(f"unknown macro mode: {mode}")
     events = macro.get("events") or []
     if not events:
         raise ValueError("macro has no steps")
@@ -352,12 +392,13 @@ def validate_macro(macro: dict) -> dict:
         delay = int(ev.get("delay", 10))
         clean.append({"key": key, "action": ev["action"],
                       "delay": max(10, min(X6_MACRO_MAX_DELAY_MS, delay))})
-    return {"loops": loops, "events": clean}
+    return {"loops": loops, "mode": mode, "events": clean}
 
 
 def x6_macro_packets(slot: int, macro: dict) -> list[bytes]:
     macro = validate_macro(macro)
     block = bytearray(128)
+    block[0] = X6_MACRO_MODES.index(macro["mode"])
     block[4] = macro["loops"]
     block[25] = len(macro["events"])
     for i, ev in enumerate(macro["events"]):
@@ -370,25 +411,60 @@ def x6_macro_packets(slot: int, macro: dict) -> list[bytes]:
             bytes([0x09, 0x0C, slot, 2]) + bytes(block[120:128]) + bytes(52)]
 
 
-def x6_button_map(macro_slots: set[int]) -> bytes:
-    """The button map with factory functions, except slots that play a macro."""
+def function_code(value) -> bytes:
+    """3-byte button-map value for a function name or {"mods": [...], "key": K}."""
+    if isinstance(value, str):
+        if value not in X6_FUNCTIONS:
+            raise ValueError(f"unknown button function: {value}")
+        return X6_FUNCTIONS[value]
+    if isinstance(value, dict):
+        key = str(value.get("key", "")).upper()
+        if key not in HID_KEYS or HID_KEYS[key] >= 0xE0:
+            raise ValueError(f"unknown key in shortcut: {value.get('key')}")
+        mods = 0
+        for m in value.get("mods") or []:
+            if str(m).upper() not in X6_MODIFIERS:
+                raise ValueError(f"unknown modifier in shortcut: {m}")
+            mods |= X6_MODIFIERS[str(m).upper()]
+        return bytes([0x11, mods, HID_KEYS[key]])
+    raise ValueError(f"invalid button function: {value!r}")
+
+
+def validate_buttons(buttons: dict | None) -> dict:
+    """Keep the remappable buttons; check every function."""
+    out = {}
+    for button, value in (buttons or {}).items():
+        if button not in X6_MACRO_SLOTS:
+            continue
+        function_code(value)
+        out[button] = value
+    return out
+
+
+def x6_button_map(macro_slots: set[int], buttons: dict | None = None) -> bytes:
+    """The button map: factory functions, then remapped buttons, then macros."""
+    slots = list(X6_BUTTON_DEFAULTS)
+    for button, value in validate_buttons(buttons).items():
+        slots[X6_BUTTON_SLOTS[button] - 1] = function_code(value)
     body = bytearray()
-    for slot, default in enumerate(X6_BUTTON_DEFAULTS, 1):
-        body += bytes([0x12, 0x00, slot]) if slot in macro_slots else default
+    for slot, value in enumerate(slots, 1):
+        body += bytes([0x12, 0x00, slot]) if slot in macro_slots else value
     return bytes([0x08, 0x3B, 0x01]) + bytes(body) + _sum16(body)
 
 
-def x6_apply_macros(macros: dict, info: HidInfo | None = None) -> None:
-    """Send {"forward": macro | None, "backward": macro | None} to the X6.
+def x6_apply_macros(macros: dict, info: HidInfo | None = None,
+                    buttons: dict | None = None) -> None:
+    """Send the button functions and macros to the X6.
 
-    A button without a macro goes back to its normal function.
+    macros: {button: macro | None}; a button with an enabled macro plays it.
+    buttons: {button: function}; every other button keeps its factory function.
     """
     info = info or find_x6()
     if info is None:
         raise DeviceNotFound(_("Attack Shark X6 nao encontrado. O receptor ou o cabo esta conectado?"))
     active = {X6_MACRO_SLOTS[b]: m for b, m in (macros or {}).items()
-              if b in X6_MACRO_SLOTS and m and m.get("enabled", True)}
-    packets = [x6_button_map(set(active))]
+              if b in X6_MACRO_SLOTS and m and m.get("enabled", True) and m.get("events")}
+    packets = [x6_button_map(set(active), buttons)]
     for slot, macro in sorted(active.items()):
         packets += x6_macro_packets(slot, macro)
     with HidDevice(info) as dev:
