@@ -311,6 +311,7 @@ class Switcher:
         self.games = {name.lower() for name in config["games"]}
         self.override: int | None = None
         self.applied: int | None = None      # last profile confirmed written
+        self.reassert = 0                    # quiet re-sends still due (X6)
         self.active_game: str | None = None
         self.device: sharkctl.HidInfo | None = None
         self._stop = threading.Event()
@@ -338,7 +339,22 @@ class Switcher:
             return False
         log.info("switched to Profile %d", profile)
         self.applied = profile
+        # The X6 receiver accepts a report even when the mouse misses it on
+        # the radio, and the settings cannot be read back to check. Re-send
+        # the same settings on the next ticks; they are idempotent.
+        if self.device is not None and self.device.vendor_id == sharkctl.X6_VID:
+            self.reassert = 2
         return True
+
+    def _reassert(self) -> None:
+        """Quietly re-send the applied profile (see _apply)."""
+        self.reassert -= 1
+        try:
+            sharkctl.set_profile(self.applied, self.device)
+        except (HidError, ValueError) as exc:
+            log.warning("re-sending Profile %d failed: %s", self.applied, exc)
+            self.device = None
+            self.applied = None         # the normal path retries next tick
 
     # -- detection ----------------------------------------------------------
 
@@ -417,6 +433,8 @@ class Switcher:
                 # than claiming a switch that never happened.
                 if transition and self.override is None:
                     self._on_game_switch(want, self.active_game or _("Desktop"))
+        elif self.reassert > 0 and not self.dry_run:
+            self._reassert()
 
     def run(self) -> None:
         log.info("watching %d game executable(s), poll every %ss",

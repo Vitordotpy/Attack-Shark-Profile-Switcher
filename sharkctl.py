@@ -543,7 +543,16 @@ def x6_apply(profile: dict, stages: list[int], info: HidInfo | None = None) -> N
             if i:
                 time.sleep(0.15)        # the mouse drops reports sent back to back
             # Sent at the report's own length, exactly as the vendor app does.
-            dev.send_feature(pkt)
+            # Over the 2.4 GHz receiver a report is now and then refused
+            # (error 31) while the radio is busy, so retry it a few times.
+            for attempt in range(3):
+                try:
+                    dev.send_feature(pkt)
+                    break
+                except HidError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.3)
 
 
 def profile_count() -> int:
