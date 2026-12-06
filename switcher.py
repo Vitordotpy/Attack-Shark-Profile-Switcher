@@ -266,13 +266,34 @@ def set_boot_enabled(enable: bool) -> tuple[bool, str]:
     return True, detail
 
 
+class _SafeRotatingHandler(RotatingFileHandler):
+    """Rotation that survives Windows refusing the rename.
+
+    Windows will not rename a file another process has open (the settings
+    window reading the Logs tab, a second copy starting up). The stock handler
+    then fails on every record and the log goes silent; here a failed rotation
+    just keeps appending and tries again a little later.
+    """
+
+    def doRollover(self) -> None:
+        base = getattr(self, "_base_max", None) or self.maxBytes
+        self._base_max = base
+        try:
+            super().doRollover()
+            self.maxBytes = base
+        except OSError:
+            if self.stream is None:
+                self.stream = self._open()
+            self.maxBytes += 64_000     # retry after some more lines
+
+
 def setup_logging() -> None:
     os.makedirs(LOG_DIR, exist_ok=True)
     log.setLevel(logging.INFO)
     fmt = logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s",
                             "%Y-%m-%d %H:%M:%S")
-    handler = RotatingFileHandler(LOG_PATH, maxBytes=512_000, backupCount=3,
-                                  encoding="utf-8")
+    handler = _SafeRotatingHandler(LOG_PATH, maxBytes=512_000, backupCount=3,
+                                   encoding="utf-8")
     handler.setFormatter(fmt)
     log.addHandler(handler)
     if sys.stderr:                      # absent under pythonw.exe
@@ -361,15 +382,25 @@ class Switcher:
     def running_game(self) -> str | None:
         if not self.games:
             return None
-        for proc in psutil.process_iter(["name", "cmdline"]):
-            name = proc.info["name"]
+        for proc in psutil.process_iter():
+            # Read each field on its own: some processes refuse their command
+            # line with a plain OSError (WinError 87 from ReadProcessMemory),
+            # which process_iter(attrs) lets escape and which would end the scan.
+            try:
+                name = proc.name()
+            except (psutil.Error, OSError):
+                continue
             if name and name.lower() in self.games:
                 return name
+            try:
+                cmdline = proc.cmdline()
+            except (psutil.Error, OSError):
+                cmdline = []
             # Linux truncates process names to 15 characters, and games under
             # Wine/Proton show up as "wine64-preloader" or similar with the
             # real "Z:\...\game.exe" in the command line - so also try the
             # basename of the first command-line entries.
-            for arg in (proc.info.get("cmdline") or [])[:2]:
+            for arg in (cmdline or [])[:2]:
                 base = arg.replace("\\", "/").rsplit("/", 1)[-1].lower()
                 if base in self.games:
                     return base
@@ -439,11 +470,22 @@ class Switcher:
     def run(self) -> None:
         log.info("watching %d game executable(s), poll every %ss",
                  len(self.games), self.config["poll_seconds"])
+        last_error, repeats = None, 0
         while not self._stop.is_set():
             try:
                 self.tick()
-            except Exception:
-                log.exception("unexpected error in watch loop")
+                last_error = None
+            except Exception as exc:
+                # The same error every tick would fill the log in minutes:
+                # write its traceback once, then a short line every ~10 min.
+                key = repr(exc)
+                if key != last_error:
+                    last_error, repeats = key, 0
+                    log.exception("unexpected error in watch loop")
+                else:
+                    repeats += 1
+                    if repeats % 300 == 0:
+                        log.error("watch loop still failing (%d times): %s", repeats, key)
             self._stop.wait(self.config["poll_seconds"])
 
     def stop(self) -> None:
