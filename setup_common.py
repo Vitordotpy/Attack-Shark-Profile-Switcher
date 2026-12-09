@@ -154,6 +154,8 @@ def installed_dir() -> str | None:
 
 def remove_registration() -> None:
     set_run_at_login(None, False)
+    import elevation
+    elevation.delete_task()
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY)
     except OSError:
@@ -208,6 +210,31 @@ def stop_running(exe_path: str, keep_pid: int | None = None) -> None:
         except (psutil.Error, OSError):
             pass
     psutil.wait_procs(victims, timeout=5)
+
+
+def running_elevated(exe_path: str) -> bool:
+    """Whether a copy of the app runs as administrator (this process cannot
+    end it, so replacing or removing its files needs administrator too)."""
+    try:
+        import psutil
+    except ImportError:
+        return False
+    import ctypes
+    target = os.path.normcase(os.path.abspath(exe_path))
+    for proc in psutil.process_iter(["pid", "exe", "name"]):
+        try:
+            if (proc.info["name"] or "").lower() != app_paths.EXE_NAME.lower():
+                continue
+            exe = proc.info["exe"]
+        except (psutil.Error, OSError):
+            exe = None
+        if exe is not None and os.path.normcase(exe) != target:
+            continue
+        handle = ctypes.windll.kernel32.OpenProcess(0x0001, False, proc.info["pid"])   # TERMINATE
+        if not handle:
+            return True
+        ctypes.windll.kernel32.CloseHandle(handle)
+    return False
 
 
 def delete_later(folder: str) -> None:

@@ -113,6 +113,9 @@ fi
 "$VENV/bin/python" -m pip install --disable-pip-version-check -q -r "$APP_DIR/requirements.txt" \
     || fail "pip falhou ao instalar as dependencias (veja acima)."
 ok "psutil, pystray e Pillow"
+# Optional: global shortcuts to switch profiles (X11). Not fatal if it fails.
+"$VENV/bin/python" -m pip install --disable-pip-version-check -q pynput >/dev/null 2>&1 \
+    && ok "pynput (atalhos)" || warn "pynput nao instalou: os atalhos de troca de perfil ficam desligados."
 
 # -- 4. mouse permission ------------------------------------------------------
 step "Permissao para falar com o mouse"

@@ -22,6 +22,7 @@ import tkinter as tk
 from tkinter import colorchooser, messagebox, ttk
 
 import app_paths
+import hotkeys
 import i18n
 import sharkctl
 from i18n import _
@@ -110,6 +111,30 @@ from ui_theme import (ACCENT, ACCENT_HI, AMBER, BG, CARD, CARD2, FG, FONT, GREEN
                       setup_style, styled_listbox, ScrollFrame)
 
 
+class _ComboRecorder:
+    """Collects a shortcut: everything pressed until all of it is released."""
+
+    def __init__(self, done) -> None:
+        self.done = done
+        self.down: set = set()
+        self.combo: list = []
+
+    def press(self, token: str) -> None:
+        if token in self.down:
+            return
+        self.down.add(token)
+        if token not in self.combo:
+            self.combo.append(token)
+
+    def release(self, token: str) -> None:
+        if token not in self.down:
+            return
+        self.down.discard(token)
+        if not self.down and self.combo:
+            combo, self.combo = self.combo, []
+            self.done(combo)
+
+
 class App:
     def __init__(self, root: tk.Tk, config_path: str):
         self.root = root
@@ -133,6 +158,19 @@ class App:
             self.buttons = {}
         self._macros_loaded = self._device_snapshot(self.macros, self.buttons)
         self.recording = False
+        self.hk_capture = None       # profile index or "cycle" while recording a shortcut
+        self._hk_backend = None
+        self._hk_tk = []
+        try:
+            self.cycle_hotkey = (hotkeys.normalize(self.full["cycle_hotkey"])
+                                 if self.full.get("cycle_hotkey") else None)
+        except ValueError:
+            self.cycle_hotkey = None
+        for prof in self.profiles:
+            try:
+                prof["hotkey"] = hotkeys.normalize(prof["hotkey"]) if prof.get("hotkey") else None
+            except ValueError:
+                prof["hotkey"] = None
         self._ui = queue.Queue()     # callbacks from worker threads
 
         root.title(_title())
@@ -193,12 +231,14 @@ class App:
         self.nb.grid(row=1, column=0, sticky="nsew", padx=22)
         self.tab_profiles = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_games = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
+        self.tab_switch = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_buttons = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_macros = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_logs = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.tab_about = ttk.Frame(self.nb, style="Card.TFrame", padding=4)
         self.nb.add(self.tab_profiles, text=_("Perfis"))
         self.nb.add(self.tab_games, text=_("Jogos"))
+        self.nb.add(self.tab_switch, text=_("Troca"))
         self.nb.add(self.tab_buttons, text=_("Botoes"))
         self.nb.add(self.tab_macros, text=_("Macros"))
         self.nb.add(self.tab_logs, text=_("Logs"))
@@ -206,6 +246,7 @@ class App:
         # Each tab scrolls when the window is too short for it.
         self._build_profiles(self._scrolled(self.tab_profiles))
         self._build_games(self._scrolled(self.tab_games))
+        self._build_switching(self._scrolled(self.tab_switch))
         self._build_macros(self._scrolled(self.tab_macros))
         self._build_buttons(self._scrolled(self.tab_buttons))
         self._build_logs(self._scrolled(self.tab_logs))
@@ -219,7 +260,8 @@ class App:
         self.status.grid(row=0, column=0, sticky="w")
         ttk.Button(foot, text=_("Fechar"), command=self.close).grid(row=0, column=1, padx=(0, 8))
         ttk.Button(foot, text=_("Salvar"), style="Accent.TButton", command=self.save).grid(row=0, column=2)
-        root.bind("<Control-s>", lambda _e: None if self.recording else self.save())
+        root.bind("<Control-s>", lambda _e: None if self.recording or self.hk_capture is not None
+                  else self.save())
 
     @staticmethod
     def _scrolled(tab: ttk.Frame) -> ttk.Frame:
@@ -423,6 +465,158 @@ class App:
         self.detect_btn = ttk.Button(c, text=_("Detectar jogos instalados (Steam e Epic)"),
                                      style="Ghost.TButton", command=self.detect_games)
         self.detect_btn.grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+    # -- switching tab ----------------------------------------------------
+
+    def _build_switching(self, tab: ttk.Frame) -> None:
+        tab.columnconfigure(0, weight=1)
+        mode = card(tab, row=0, column=0, sticky="ew", padx=8, pady=(8, 4))
+        ttk.Label(mode, text=_("Como trocar de perfil"), style="Section.TLabel").grid(
+            row=0, column=0, sticky="w")
+        self.v_mode = tk.StringVar(value="manual" if self.full.get("switch_mode") == "manual" else "auto")
+        ttk.Radiobutton(mode, text=_("Automatico: usa o perfil de jogo quando um jogo da lista abrir"),
+                        value="auto", variable=self.v_mode).grid(row=1, column=0, sticky="w", pady=(10, 0))
+        ttk.Radiobutton(mode, text=_("Manual: troca so pelos atalhos abaixo ou pelo menu do icone"),
+                        value="manual", variable=self.v_mode).grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.v_mode.trace_add("write", lambda *_: self._set_dirty(True))
+        self.v_admin = tk.BooleanVar(value=bool(self.full.get("run_as_admin", True)))
+        if app_paths.IS_WINDOWS:
+            ttk.Checkbutton(mode, text=_("Rodar como administrador"), variable=self.v_admin).grid(
+                row=3, column=0, sticky="w", pady=(14, 0))
+            ttk.Label(mode, text=_("Necessario para os atalhos funcionarem dentro de jogos abertos como "
+                                   "administrador (ex.: Black Desert). O Windows pede confirmacao uma "
+                                   "unica vez."),
+                      style="CardMuted.TLabel", wraplength=780, justify="left").grid(
+                row=4, column=0, sticky="w", padx=(24, 0))
+            self.v_admin.trace_add("write", lambda *_: self._set_dirty(True))
+
+        hk = card(tab, row=1, column=0, sticky="nsew", padx=8, pady=(4, 8))
+        hk.columnconfigure(0, weight=1)
+        ttk.Label(hk, text=_("Atalhos"), style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(hk, text=_("Teclas e botoes do mouse (direito, meio e laterais), por exemplo "
+                             "Ctrl + Alt + 1 ou Lateral de tras + Botao direito. As teclas e os "
+                             "botoes continuam fazendo sua funcao normal. Apertar o atalho de novo "
+                             "reenvia o perfil para o mouse. No modo automatico, o perfil escolhido "
+                             "vale ate o proximo jogo abrir ou fechar."),
+                  style="CardMuted.TLabel", wraplength=780, justify="left").grid(
+            row=1, column=0, sticky="w", pady=(2, 10))
+        self.hk_rows = ttk.Frame(hk, style="Card.TFrame")
+        self.hk_rows.grid(row=2, column=0, sticky="ew")
+        self.hk_rows.columnconfigure(1, weight=1)
+        self.hk_hint = ttk.Label(hk, text="", style="CardMuted.TLabel")
+        self.hk_hint.grid(row=3, column=0, sticky="w", pady=(10, 0))
+        self.hk_buttons = {}
+
+    def _hk_render(self) -> None:
+        for w in self.hk_rows.winfo_children():
+            w.destroy()
+        self.hk_buttons = {}
+        targets = [(i, f"{i + 1}.  {p.get('name') or _('(sem nome)')}", p.get("hotkey"))
+                   for i, p in enumerate(self.profiles)]
+        targets.append(("cycle", _("Proximo perfil (alternar)"), self.cycle_hotkey))
+        for r, (target, label, combo) in enumerate(targets):
+            pad = (14, 0) if target == "cycle" else (6, 0)
+            ttk.Label(self.hk_rows, text=label, style="Card.TLabel", width=26).grid(
+                row=r, column=0, sticky="w", pady=pad)
+            ttk.Label(self.hk_rows, text=hotkeys.combo_text(combo), style="Value.TLabel").grid(
+                row=r, column=1, sticky="w", padx=12, pady=pad)
+            b = ttk.Button(self.hk_rows, text=_("Gravar"), style="Ghost.TButton",
+                           command=lambda t=target: self.hk_record(t))
+            b.grid(row=r, column=2, padx=(0, 6), pady=pad)
+            self.hk_buttons[target] = b
+            ttk.Button(self.hk_rows, text=_("Limpar"), style="Ghost.TButton",
+                       command=lambda t=target: self._hk_assign(t, None)).grid(row=r, column=3, pady=pad)
+
+    def _hk_get(self, target):
+        return self.cycle_hotkey if target == "cycle" else self.profiles[target].get("hotkey")
+
+    def _hk_assign(self, target, combo) -> None:
+        if target == "cycle":
+            self.cycle_hotkey = combo
+        else:
+            self.profiles[target]["hotkey"] = combo
+        self._set_dirty(True)
+        self._hk_render()
+
+    def hk_record(self, target) -> None:
+        was = self.hk_capture
+        self._hk_stop()
+        if was == target:
+            self.hk_hint.config(text="", foreground=MUTED)
+            return
+        self.hk_capture = target
+        self.hk_buttons[target].config(text=_("Aperte..."))
+        self.hk_hint.config(text=_("Aperte a combinacao (teclas e/ou botoes do mouse) e solte. "
+                                   "Esc cancela."), foreground=ACCENT_HI)
+        self.root.focus_set()           # keep Space/Enter from pressing a button
+        recorder = _ComboRecorder(lambda combo: self._ui.put(lambda: self._hk_finish(combo)))
+        if app_paths.IS_WINDOWS:
+            # The same listener the switcher uses, so the side buttons are seen
+            # exactly as they will be at run time.
+            try:
+                self._hk_backend = hotkeys._WinRawInput(recorder, mouse=True)
+                return
+            except Exception:
+                self._hk_backend = None
+        self._hk_rec = recorder
+        self._hk_tk = [(seq, self.root.bind(seq, self._hk_tk_event, add="+"))
+                       for seq in ("<KeyPress>", "<KeyRelease>", "<ButtonPress>", "<ButtonRelease>")]
+
+    def _hk_tk_event(self, event):
+        kind = str(event.type)
+        if kind in ("KeyPress", "KeyRelease", "2", "3"):
+            token = (hotkeys.vk_token(event.keycode) if app_paths.IS_WINDOWS
+                     else hotkeys.keysym_token(event.keysym))
+            press = kind in ("KeyPress", "2")
+        else:
+            if app_paths.IS_WINDOWS:
+                side = {4: "MOUSE_BACK", 5: "MOUSE_FORWARD"}
+            else:
+                side = {8: "MOUSE_BACK", 9: "MOUSE_FORWARD"}
+            token = {2: "MOUSE_MIDDLE", 3: "MOUSE_RIGHT"}.get(event.num) or side.get(event.num)
+            if token is None:
+                return None
+            press = kind in ("ButtonPress", "4")
+        (self._hk_rec.press if press else self._hk_rec.release)(token)
+        return "break"
+
+    def _hk_stop(self) -> None:
+        if self._hk_backend is not None:
+            self._hk_backend.stop()
+            self._hk_backend = None
+        for seq, fid in self._hk_tk:
+            self.root.unbind(seq, fid)
+        self._hk_tk = []
+        target, self.hk_capture = self.hk_capture, None
+        if target is not None and target in self.hk_buttons:
+            try:
+                self.hk_buttons[target].config(text=_("Gravar"))
+            except tk.TclError:
+                pass
+
+    def _hk_finish(self, combo: list) -> None:
+        target = self.hk_capture
+        if target is None:
+            return
+        self._hk_stop()
+        if combo == ["ESC"]:
+            self.hk_hint.config(text=_("Gravacao cancelada."), foreground=MUTED)
+            return
+        try:
+            combo = hotkeys.normalize(combo)
+        except ValueError as exc:
+            self.hk_hint.config(text=str(exc), foreground=AMBER)
+            return
+        for t in list(range(len(self.profiles))) + ["cycle"]:
+            if t != target and self._hk_get(t) == combo:
+                who = (_("Proximo perfil (alternar)") if t == "cycle"
+                       else self.profiles[t].get("name") or str(t + 1))
+                self.hk_hint.config(text=_("{combo} ja e o atalho de '{who}'.",
+                                           combo=hotkeys.combo_text(combo), who=who), foreground=AMBER)
+                return
+        self._hk_assign(target, combo)
+        self.hk_hint.config(text=_("Atalho gravado: {combo}. Clique em Salvar para usar.",
+                                   combo=hotkeys.combo_text(combo)), foreground=GREEN)
 
     # -- buttons tab ------------------------------------------------------
 
@@ -1049,6 +1243,9 @@ class App:
         self.v_default.set(labels[self._default_idx])
         self.v_game.set(labels[self._game_idx])
         self.loading = was
+        if self.hk_capture is not None:
+            self._hk_stop()
+        self._hk_render()
 
     def _usage_changed(self) -> None:
         if self.loading:
@@ -1164,6 +1361,7 @@ class App:
     def duplicate(self) -> None:
         p = dict(self.profiles[self.cur])
         p["name"] = (p.get("name") or _("Perfil")) + _(" (copia)")
+        p["hotkey"] = None              # two profiles cannot share a shortcut
         self._insert(p)
 
     def _insert(self, profile: dict) -> None:
@@ -1378,6 +1576,8 @@ class App:
                 "ripple": bool(p["ripple"]), "angle_snap": bool(p["angle_snap"]),
                 "led": self._led_of(p),
             })
+            if p.get("hotkey"):
+                profiles[-1]["hotkey"] = list(p["hotkey"])
 
         x6 = {"dpi_stages": stages, "profiles": profiles}
         try:
@@ -1418,6 +1618,9 @@ class App:
         full["check_updates"] = bool(self.v_check_updates.get())
         full["macros"] = macros
         full["buttons"] = dict(self.buttons)
+        full["switch_mode"] = self.v_mode.get()
+        full["run_as_admin"] = bool(self.v_admin.get())
+        full["cycle_hotkey"] = list(self.cycle_hotkey) if self.cycle_hotkey else None
         language = self._lang_codes[self._lang_names.index(self.v_lang.get())]
         full["language"] = language
         tmp = self.config_path + ".tmp"

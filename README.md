@@ -109,7 +109,7 @@ jogos nativos, pelo nome do processo.
 ## Tela de configurações
 
 Clique no ícone da bandeja (ou botão direito > **Configurações**). A tela tem
-seis abas:
+sete abas:
 
 - **Perfis**: criar, duplicar, reordenar e remover perfis, e editar DPI,
   polling, resposta do clique, tempo até dormir, ripple, angle snap e a
@@ -119,6 +119,19 @@ seis abas:
   botão de DPI.
 - **Jogos**: lista de executáveis que ativam o perfil de jogo. Dá para
   adicionar na mão ou usar **Detectar jogos instalados** (Steam e Epic).
+- **Troca**: escolha como o perfil troca. No modo **automático** ele troca
+  sozinho conforme o jogo; no **manual**, só pelos atalhos ou pelo menu do
+  ícone. Os **atalhos** podem ser um por perfil e um para **alternar** para o
+  próximo, com teclas e/ou botões do mouse (direito, meio e laterais), por
+  exemplo `Ctrl + Alt + 1` ou `Lateral de trás + Botão direito`. Clique em
+  **Gravar**, aperte a combinação e solte. As teclas e os botões continuam
+  fazendo sua função normal (o programa só escuta, não bloqueia nada). Apertar
+  o atalho de novo reenvia o perfil para o mouse, útil se a troca não pegou.
+  No modo automático, o perfil escolhido no atalho vale até o próximo jogo
+  abrir ou fechar. Com **Rodar como administrador** ligado (padrão), os atalhos
+  funcionam também dentro de jogos abertos como administrador; o Windows pede
+  confirmação só na primeira vez e depois o programa inicia como administrador
+  sozinho (por uma tarefa agendada "Attack Shark (administrador)").
 - **Botões** (X6): escolha o que cada botão faz: cliques, clique duplo, tiro
   rápido, rolagem, DPI, mídia (tocar/pausar, volume, faixas), navegador, abrir
   calculadora/e-mail, atalhos prontos (copiar, colar, Win+D, Alt+F4...) ou um
@@ -167,6 +180,7 @@ Dá para desligar a verificação na aba **Sobre**.
 - **Atualizar para X.Y.Z**: aparece só quando há versão nova.
 - **Configurações**: abre a tela de configurações.
 - **Automático (conforme o jogo)**: modo normal, troca sozinho conforme o jogo.
+  No modo manual (aba **Troca**) aparece como **Manual (pelos atalhos)**.
 - **Fixar no Perfil N**: trava num perfil e pausa a troca automática.
 - **Mostrar avisos**: liga ou desliga o aviso na tela nesta sessão.
 - **Iniciar com o sistema**: iniciar junto com o Windows / Linux.
@@ -231,6 +245,10 @@ arquivo em UTF-8.
 | `default_profile` | perfil usado fora de jogos (1 = primeiro da lista) |
 | `game_profile` | perfil usado enquanto um jogo da lista estiver aberto |
 | `poll_seconds` | de quantos em quantos segundos procura jogos abertos |
+| `run_as_admin` | Windows: roda como administrador para os atalhos funcionarem em jogos abertos como administrador (padrão `true`) |
+| `switch_mode` | `auto` (troca conforme o jogo) ou `manual` (só pelos atalhos e pelo menu) |
+| `x6.profiles[].hotkey` | atalho que escolhe o perfil, ex.: `["CTRL", "ALT", "1"]` ou `["MOUSE_BACK", "MOUSE_RIGHT"]` |
+| `cycle_hotkey` | atalho que passa para o próximo perfil. Teclas: `CTRL`, `SHIFT`, `ALT`, `WIN`, `A`-`Z`, `0`-`9`, `F1`-`F24`, `NUM0`-`NUM9`, `SPACE`, `TAB`, `ENTER`, `ESC`, `HOME`, `END`, `PAGEUP`, `PAGEDOWN`, setas (`UP`...); botões: `MOUSE_RIGHT`, `MOUSE_MIDDLE`, `MOUSE_BACK`, `MOUSE_FORWARD` |
 | `games` | nomes dos executáveis, sem pasta, sem diferenciar maiúsculas. Para descobrir, abra o jogo e veja em Gerenciador de Tarefas > Detalhes |
 | `x6.dpi_stages` | os 6 estágios do botão de DPI do X6 (múltiplos de 50, de 50 a 12800) |
 | `x6.profiles[].dpi` | DPI do perfil. Se não estiver em `dpi_stages`, ocupa o estágio 1 enquanto o perfil estiver ativo |

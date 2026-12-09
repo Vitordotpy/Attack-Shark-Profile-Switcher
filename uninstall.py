@@ -57,6 +57,17 @@ def run(quiet: bool = False) -> int:
                      "Escolha Nao para mante-los caso instale de novo."),
             parent=root, default="no")
 
+    import elevation
+    if not elevation.is_admin() and (elevation.task_exists()
+                                     or setup_common.running_elevated(sys.executable)):
+        # Closing an elevated copy and deleting its task needs administrator.
+        if elevation.self_elevate_or_none(["--uninstall", "--quiet"]):
+            if remove_settings:
+                shutil.rmtree(app_paths.DATA_DIR, ignore_errors=True)
+            if root is not None:
+                messagebox.showinfo(title, _("Attack Shark foi removido."), parent=root)
+                root.destroy()
+            return 0
     setup_common.stop_running(sys.executable, keep_pid=os.getpid())
     setup_common.remove_registration()
     if remove_settings:

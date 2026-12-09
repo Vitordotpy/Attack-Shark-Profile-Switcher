@@ -500,6 +500,14 @@ def main() -> int:
     parser.add_argument("--update", action="store_true",
                         help="with --silent: keep the current shortcuts / startup choices")
     args = parser.parse_args()
+    # The app may run as administrator (see elevation.py); then only an
+    # elevated installer can close it and replace its files.
+    import elevation
+    target_now = args.dir or setup_common.installed_dir() or setup_common.default_install_dir()
+    if (not elevation.is_admin()
+            and setup_common.running_elevated(os.path.join(target_now, app_paths.EXE_NAME))):
+        if elevation.self_elevate_or_none(sys.argv[1:]):
+            return 0
     # Never sit inside the folder being replaced: an old version starting this
     # installer to update itself hands over its own folder as the working dir.
     try:

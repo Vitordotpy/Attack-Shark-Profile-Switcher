@@ -31,6 +31,8 @@ import app_paths
 if app_paths.IS_WINDOWS:
     import winreg
 import detect_games
+import elevation
+import hotkeys
 import i18n
 import overlay as overlay_module
 import sharkctl
@@ -47,6 +49,9 @@ DEFAULT_CONFIG = {
     "game_profile": 2,
     "poll_seconds": 2,
     "games": [],
+    "switch_mode": "auto",              # "auto" (by game) or "manual" (shortcuts / tray)
+    "cycle_hotkey": None,
+    "run_as_admin": True,               # Windows: so shortcuts work in games run as admin
     # Flat keys, not a nested "popup" object: load_config merges shallowly, so a
     # nested dict in a user's config would replace these defaults wholesale.
     "popup_enabled": True,
@@ -83,6 +88,8 @@ def acquire_single_instance() -> bool:
     kernel32.CreateMutexW.restype = ctypes.c_void_p
 
     handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if not handle and ctypes.get_last_error() == 5:
+        return False            # access denied: held by a copy running as administrator
     if not handle:
         # Never block startup over a failure to create the lock itself.
         log.warning("could not create the instance lock (error %d); continuing",
@@ -94,6 +101,27 @@ def acquire_single_instance() -> bool:
 
     _instance_mutex = handle
     return True
+
+
+def instance_running() -> bool:
+    """Whether some copy (ours or an elevated one) holds the lock right now."""
+    if not app_paths.IS_WINDOWS:
+        return False
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+    kernel32.OpenMutexW.restype = ctypes.c_void_p
+    handle = kernel32.OpenMutexW(0x00100000, False, MUTEX_NAME)     # SYNCHRONIZE
+    if handle:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return True
+    return ctypes.get_last_error() == 5     # exists, but owned by an elevated copy
+
+
+def release_single_instance() -> None:
+    global _instance_mutex
+    if _instance_mutex is not None and app_paths.IS_WINDOWS:
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(_instance_mutex))
+        _instance_mutex = None
 
 
 def _acquire_lock_file() -> bool:
@@ -340,6 +368,9 @@ class Switcher:
         self._on_game_switch = lambda profile, context: None
         self._on_reload = lambda: None
         self._config_mtime = self._mtime()
+        self.picked: int | None = None       # chosen with a shortcut
+        self._lock = threading.RLock()       # tick / tray / shortcut threads
+        self.hotkeys = hotkeys.Listener()
 
     # -- device -------------------------------------------------------------
 
@@ -406,11 +437,67 @@ class Switcher:
                     return base
         return None
 
+    @property
+    def manual(self) -> bool:
+        return self.config.get("switch_mode") == "manual"
+
     def desired_profile(self) -> int:
         if self.override is not None:
             return self.override
+        if self.picked is not None:
+            return self.picked
+        if self.manual:
+            return self.config["default_profile"]
         return (self.config["game_profile"] if self.active_game
                 else self.config["default_profile"])
+
+    # -- shortcuts ------------------------------------------------------------
+
+    def bind_hotkeys(self) -> None:
+        """(Re)register the shortcuts from config.json."""
+        bindings = {}
+
+        def add(combo, action, what):
+            if not combo:
+                return
+            try:
+                key = tuple(hotkeys.normalize(combo))
+            except ValueError as exc:
+                log.warning("shortcut for %s ignored: %s", what, exc)
+                return
+            if key in bindings:
+                log.warning("shortcut %s used twice - keeping the first", "+".join(key))
+                return
+            bindings[key] = action
+
+        try:
+            profiles = sharkctl.x6_config(CONFIG_PATH)["profiles"]
+        except (ValueError, KeyError, TypeError):
+            profiles = []
+        for n, p in enumerate(profiles, 1):
+            add(p.get("hotkey"), lambda n=n: self.pick(n), f"profile {n}")
+        add(self.config.get("cycle_hotkey"), self.cycle, "next profile")
+        self.hotkeys.set(bindings)
+
+    def pick(self, profile: int) -> None:
+        """A shortcut chose this profile: apply it now, even if it is current -
+        pressing it again re-sends the settings to the mouse."""
+        with self._lock:
+            if not 1 <= profile <= sharkctl.profile_count():
+                return
+            log.info("shortcut: Profile %d", profile)
+            self.override = None
+            self.picked = profile
+            self.applied = None
+            ok = self._apply(profile)
+            self._on_change()
+            if ok:
+                self._on_game_switch(profile, _("Atalho"))
+
+    def cycle(self) -> None:
+        with self._lock:
+            current = self.applied or self.desired_profile()
+            self.pick(current % max(1, sharkctl.profile_count()) + 1)
 
     # -- loop ---------------------------------------------------------------
 
@@ -438,12 +525,20 @@ class Switcher:
         self.games = {name.lower() for name in config["games"]}
         if self.override is not None and self.override > sharkctl.profile_count():
             self.override = None
+        if self.picked is not None and self.picked > sharkctl.profile_count():
+            self.picked = None
         self.applied = None             # re-send the active profile's settings
+        self.bind_hotkeys()
         self._on_reload()
 
     def tick(self) -> None:
+        with self._lock:
+            self._tick()
+
+    def _tick(self) -> None:
         self._reload_if_changed()
-        found = self.running_game() if self.override is None else None
+        watch = self.override is None and not self.manual
+        found = self.running_game() if watch else None
         transition = found != self.active_game
         if transition:
             if found:
@@ -451,6 +546,8 @@ class Switcher:
             else:
                 log.info("game exited: %s", self.active_game)
             self.active_game = found
+            if watch:
+                self.picked = None      # a shortcut's choice lasts until the next game change
             self._on_change()
 
         want = self.desired_profile()
@@ -468,8 +565,10 @@ class Switcher:
             self._reassert()
 
     def run(self) -> None:
-        log.info("watching %d game executable(s), poll every %ss",
-                 len(self.games), self.config["poll_seconds"])
+        log.info("watching %d game executable(s), poll every %ss%s",
+                 len(self.games), self.config["poll_seconds"],
+                 " - manual mode, switching by shortcut only" if self.manual else "")
+        self.bind_hotkeys()
         last_error, repeats = None, 0
         while not self._stop.is_set():
             try:
@@ -490,6 +589,7 @@ class Switcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self.hotkeys.stop()
 
     def revert(self) -> None:
         """Return the mouse to the desktop profile on shutdown."""
@@ -500,6 +600,7 @@ class Switcher:
 
     def set_override(self, profile: int | None) -> None:
         self.override = profile
+        self.picked = None
         # Re-sync the game state before ticking. Without this, returning to auto
         # while a game is running looks like the game just started and would pop
         # up the overlay for what was actually a menu click.
@@ -570,9 +671,16 @@ def run_tray(switcher: Switcher, popup: overlay_module.Overlay) -> None:
     battery: list = [None]              # last sharkctl.x6_read_battery() result
 
     def title() -> str:
-        state = (_("fixo no Perfil {n}", n=switcher.override) if switcher.override
-                 else (_("no jogo: {game}", game=switcher.active_game) if switcher.active_game
-                       else _("area de trabalho")))
+        if switcher.override:
+            state = _("fixo no Perfil {n}", n=switcher.override)
+        elif switcher.picked:
+            state = _("escolhido no atalho")
+        elif switcher.manual:
+            state = _("modo manual")
+        elif switcher.active_game:
+            state = _("no jogo: {game}", game=switcher.active_game)
+        else:
+            state = _("area de trabalho")
         text = _("Attack Shark - Perfil {n} ({state})", n=switcher.applied or "?", state=state)
         if battery[0]:
             text += "  \u00b7  " + battery_text(battery[0])
@@ -696,6 +804,14 @@ def run_tray(switcher: Switcher, popup: overlay_module.Overlay) -> None:
     def on_reload() -> None:
         icon.menu = build_menu()
         refresh()
+        if (elevation.supported() and switcher.config.get("run_as_admin", True)
+                and not elevation.is_admin()):
+            def worker() -> None:
+                if hand_over_to_admin():
+                    switcher.stop()
+                    popup.stop()
+                    icon.stop()
+            threading.Thread(target=worker, name="elevate", daemon=True).start()
 
     switcher._on_reload = on_reload
 
@@ -778,7 +894,8 @@ def run_tray(switcher: Switcher, popup: overlay_module.Overlay) -> None:
                              visible=lambda _item: update[0] is not None,
                              enabled=lambda _item: not updating[0]),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem(_("Automatico (conforme o jogo)"), choose(None),
+            pystray.MenuItem(lambda _item: (_("Manual (pelos atalhos)") if switcher.manual
+                                            else _("Automatico (conforme o jogo)")), choose(None),
                              checked=is_selected(None), radio=True),
             *[pystray.MenuItem(_("Fixar no {label}", label=sharkctl.profile_label(n)), choose(n),
                                checked=is_selected(n), radio=True)
@@ -807,6 +924,36 @@ def run_tray(switcher: Switcher, popup: overlay_module.Overlay) -> None:
     icon.run()
 
 
+def hand_over_to_admin() -> bool:
+    """Start the elevated copy (see elevation.py). True means exit now."""
+    outcome = elevation.relaunch_elevated()
+    if outcome == "started":
+        release_single_instance()
+        # Make sure the elevated copy really came up (the task could be
+        # disabled, or blocked); otherwise carry on as a normal copy.
+        for _attempt in range(48):
+            time.sleep(0.25)
+            if instance_running():
+                log.info("handed over to the administrator copy")
+                return True
+        log.warning("the administrator copy did not start - running normally")
+        if not acquire_single_instance():
+            return True             # it showed up after all
+        return False
+    if outcome == "declined":
+        # Do not ask on every start; the Switching tab can turn it back on.
+        log.info("administrator rights declined - running normally")
+        try:
+            with open(CONFIG_PATH, encoding="utf-8-sig") as handle:
+                full = json.load(handle)
+            full["run_as_admin"] = False
+            with open(CONFIG_PATH, "w", encoding="utf-8") as handle:
+                json.dump(full, handle, indent=2, ensure_ascii=False)
+        except (OSError, ValueError):
+            pass
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true",
@@ -822,6 +969,10 @@ def main() -> int:
                         help="remove the installed app (used by Windows' Installed apps)")
     parser.add_argument("--quiet", action="store_true",
                         help="with --uninstall: no questions")
+    parser.add_argument(elevation.ELEVATED_FLAG, dest="elevated_start", action="store_true",
+                        help=argparse.SUPPRESS)
+    parser.add_argument(elevation.SETUP_FLAG, dest="setup_admin", action="store_true",
+                        help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.config:
@@ -839,10 +990,22 @@ def main() -> int:
         return profiles_editor.run(CONFIG_PATH)
 
     setup_logging()
+    if args.setup_admin:
+        return elevation.setup_task_main()
 
     # Before anything with a side effect: no logging setup beyond the file, no
     # device access, no Tk thread, no tray icon.
-    if not args.allow_multiple and not acquire_single_instance():
+    if args.elevated_start:
+        # Started by the administrator task, possibly while the normal copy
+        # that started it is still on its way out: wait for its lock.
+        for _attempt in range(40):
+            if acquire_single_instance():
+                break
+            time.sleep(0.25)
+        else:
+            log.info("administrator start: another instance is still running - exiting")
+            return 0
+    elif not args.allow_multiple and not acquire_single_instance():
         log.info("another instance is already running - opening its settings window")
         if sys.stderr:                  # absent under pythonw.exe
             print("Attack Shark profile switcher is already running.",
@@ -863,6 +1026,11 @@ def main() -> int:
 
     config = load_config()
     i18n.set_language(config.get("language", "auto"))
+    if (elevation.supported() and not args.elevated_start and not args.allow_multiple
+            and config.get("run_as_admin", True) and not elevation.is_admin()):
+        if hand_over_to_admin():
+            return 0
+    log.info("running as administrator: %s", "yes" if elevation.is_admin() else "no")
     switcher = Switcher(config, dry_run=args.dry_run)
     atexit.register(switcher.revert)
 
