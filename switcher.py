@@ -47,6 +47,7 @@ LOG_PATH = app_paths.LOG_PATH
 DEFAULT_CONFIG = {
     "default_profile": 1,
     "game_profile": 2,
+    "game_profiles": {},                # "cs2.exe": 3 - a game's own profile
     "poll_seconds": 2,
     "games": [],
     "switch_mode": "auto",              # "auto" (by game) or "manual" (shortcuts / tray)
@@ -448,8 +449,18 @@ class Switcher:
             return self.picked
         if self.manual:
             return self.config["default_profile"]
-        return (self.config["game_profile"] if self.active_game
-                else self.config["default_profile"])
+        if not self.active_game:
+            return self.config["default_profile"]
+        return self.game_profile_for(self.active_game)
+
+    def game_profile_for(self, game: str) -> int:
+        """The game's own profile if one is set (and still exists), else game_profile."""
+        own = {k.lower(): v for k, v in (self.config.get("game_profiles") or {}).items()}
+        try:
+            n = int(own.get(game.lower(), 0))
+        except (TypeError, ValueError):
+            n = 0
+        return n if 1 <= n <= sharkctl.profile_count() else self.config["game_profile"]
 
     # -- shortcuts ------------------------------------------------------------
 

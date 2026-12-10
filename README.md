@@ -119,6 +119,8 @@ sete abas:
   botão de DPI.
 - **Jogos**: lista de executáveis que ativam o perfil de jogo. Dá para
   adicionar na mão ou usar **Detectar jogos instalados** (Steam e Epic).
+  Selecionando um jogo, dá para escolher um **perfil próprio** para ele; os
+  outros usam o perfil **Em jogos**.
 - **Troca**: escolha como o perfil troca. No modo **automático** ele troca
   sozinho conforme o jogo; no **manual**, só pelos atalhos ou pelo menu do
   ícone. Os **atalhos** podem ser um por perfil e um para **alternar** para o
@@ -246,6 +248,7 @@ arquivo em UTF-8.
 | `game_profile` | perfil usado enquanto um jogo da lista estiver aberto |
 | `poll_seconds` | de quantos em quantos segundos procura jogos abertos |
 | `run_as_admin` | Windows: roda como administrador para os atalhos funcionarem em jogos abertos como administrador (padrão `true`) |
+| `game_profiles` | perfil próprio de cada jogo, ex.: `{ "cs2.exe": 3 }`. Jogos fora daqui usam `game_profile` |
 | `switch_mode` | `auto` (troca conforme o jogo) ou `manual` (só pelos atalhos e pelo menu) |
 | `x6.profiles[].hotkey` | atalho que escolhe o perfil, ex.: `["CTRL", "ALT", "1"]` ou `["MOUSE_BACK", "MOUSE_RIGHT"]` |
 | `cycle_hotkey` | atalho que passa para o próximo perfil. Teclas: `CTRL`, `SHIFT`, `ALT`, `WIN`, `A`-`Z`, `0`-`9`, `F1`-`F24`, `NUM0`-`NUM9`, `SPACE`, `TAB`, `ENTER`, `ESC`, `HOME`, `END`, `PAGEUP`, `PAGEDOWN`, setas (`UP`...); botões: `MOUSE_RIGHT`, `MOUSE_MIDDLE`, `MOUSE_BACK`, `MOUSE_FORWARD` |

@@ -150,6 +150,15 @@ class App:
         self.games = sorted(self.full.get("games", []), key=str.lower)
         self._default_idx = int(self.full.get("default_profile", 1)) - 1
         self._game_idx = int(self.full.get("game_profile", 2)) - 1
+        # game (lower case) -> the profile dict itself, so reordering or
+        # removing profiles cannot point a game at the wrong one
+        self.game_prof = {}
+        for game, n in (self.full.get("game_profiles") or {}).items():
+            try:
+                if 1 <= int(n) <= len(self.profiles):
+                    self.game_prof[game.lower()] = self.profiles[int(n) - 1]
+            except (TypeError, ValueError):
+                pass
         self.cur = 0
         self.macros = {b: (self.full.get("macros") or {}).get(b) for b, _l in MACRO_BUTTONS}
         try:
@@ -453,6 +462,18 @@ class App:
         sb.grid(row=0, column=1, sticky="ns")
         self.games_list.configure(yscrollcommand=sb.set)
         self.games_list.bind("<Delete>", lambda _e: self.remove_game())
+        self.games_list.bind("<<ListboxSelect>>", lambda _e: self._game_selected())
+
+        own = ttk.Frame(c, style="Card.TFrame")
+        own.grid(row=5, column=0, columnspan=3, sticky="w", pady=(14, 0))
+        ttk.Label(own, text=_("Perfil do jogo selecionado"), style="Card.TLabel").grid(row=0, column=0, sticky="w")
+        self.v_game_prof = tk.StringVar()
+        self.cb_game_prof = ttk.Combobox(own, textvariable=self.v_game_prof, state="disabled", width=30)
+        self.cb_game_prof.grid(row=0, column=1, padx=(10, 0))
+        self.cb_game_prof.bind("<<ComboboxSelected>>", lambda _e: self._game_prof_chosen())
+        ttk.Label(c, text=_("Cada jogo pode usar um perfil proprio; os outros usam o perfil 'Em jogos' "
+                              "da aba Perfis. Vale no modo automatico."),
+                  style="CardMuted.TLabel").grid(row=6, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         self.v_new_game = tk.StringVar()
         entry = ttk.Entry(c, textvariable=self.v_new_game)
@@ -1246,6 +1267,8 @@ class App:
         if self.hk_capture is not None:
             self._hk_stop()
         self._hk_render()
+        if hasattr(self, "games_list"):
+            self._refresh_games()
 
     def _usage_changed(self) -> None:
         if self.loading:
@@ -1409,13 +1432,51 @@ class App:
 
     # ------------------------------------------------------------- games
 
+    def _game_prof_label(self, game: str) -> str | None:
+        prof = self.game_prof.get(game.lower())
+        for i, p in enumerate(self.profiles):
+            if p is prof:
+                return f"{i + 1}.  {p.get('name') or _('(sem nome)')}"
+        return None
+
     def _refresh_games(self) -> None:
+        sel = self.games_list.curselection()
         self.games_list.delete(0, "end")
         for g in self.games:
-            self.games_list.insert("end", "  " + g)
+            label = self._game_prof_label(g)
+            self.games_list.insert("end", "  " + g + (f"     →  {label}" if label else ""))
+        if sel and self.games and sel[0] < len(self.games):
+            self.games_list.selection_set(sel[0])
+        self._game_selected()
         if not self.games:
             self.games_list.insert("end", "  " + _("Nenhum jogo ainda - adicione abaixo ou use Detectar"))
             self.games_list.itemconfig(0, fg=MUTED)
+
+    def _game_selected(self) -> None:
+        sel = self.games_list.curselection()
+        if not sel or not self.games or sel[0] >= len(self.games):
+            self.v_game_prof.set("")
+            self.cb_game_prof.config(state="disabled")
+            return
+        game = self.games[sel[0]]
+        default = _("Padrao (perfil 'Em jogos')")
+        self.cb_game_prof["values"] = [default] + self._labels()
+        self.cb_game_prof.config(state="readonly")
+        self.v_game_prof.set(self._game_prof_label(game) or default)
+
+    def _game_prof_chosen(self) -> None:
+        sel = self.games_list.curselection()
+        if not sel or not self.games:
+            return
+        game = self.games[sel[0]].lower()
+        values = list(self.cb_game_prof["values"])
+        k = values.index(self.v_game_prof.get()) if self.v_game_prof.get() in values else 0
+        if k == 0:
+            self.game_prof.pop(game, None)
+        else:
+            self.game_prof[game] = self.profiles[k - 1]
+        self._refresh_games()
+        self._set_dirty(True)
 
     def add_game(self) -> None:
         name = os.path.basename(self.v_new_game.get().strip().strip('"'))
@@ -1435,6 +1496,7 @@ class App:
         sel = self.games_list.curselection()
         if not sel or not self.games:
             return
+        self.game_prof.pop(self.games[sel[0]].lower(), None)
         del self.games[sel[0]]
         self._refresh_games()
         self._set_dirty(True)
@@ -1615,6 +1677,9 @@ class App:
         full["default_profile"] = self._default_idx + 1
         full["game_profile"] = self._game_idx + 1
         full["games"] = list(self.games)
+        index = {id(p): i + 1 for i, p in enumerate(self.profiles)}
+        full["game_profiles"] = {g: index[id(self.game_prof[g.lower()])] for g in self.games
+                                 if g.lower() in self.game_prof and id(self.game_prof[g.lower()]) in index}
         full["check_updates"] = bool(self.v_check_updates.get())
         full["macros"] = macros
         full["buttons"] = dict(self.buttons)

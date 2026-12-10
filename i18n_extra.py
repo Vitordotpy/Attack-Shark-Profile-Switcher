@@ -965,3 +965,18 @@ EXTRA["ru"].update({
     'Rodar como administrador': 'Запускать от имени администратора',
     'Necessario para os atalhos funcionarem dentro de jogos abertos como administrador (ex.: Black Desert). O Windows pede confirmacao uma unica vez.': 'Нужно, чтобы сочетания работали в играх, запущенных от администратора (например, Black Desert). Windows спросит подтверждение только один раз.',
 })
+EXTRA["zh"].update({
+    'Perfil do jogo selecionado': '所选游戏的配置',
+    "Cada jogo pode usar um perfil proprio; os outros usam o perfil 'Em jogos' da aba Perfis. Vale no modo automatico.": '每个游戏可以使用自己的配置；其他游戏使用“配置”页中的“游戏中”配置。仅在自动模式下生效。',
+    "Padrao (perfil 'Em jogos')": '默认（“游戏中”配置）',
+})
+EXTRA["ja"].update({
+    'Perfil do jogo selecionado': '選択したゲームのプロファイル',
+    "Cada jogo pode usar um perfil proprio; os outros usam o perfil 'Em jogos' da aba Perfis. Vale no modo automatico.": 'ゲームごとに専用のプロファイルを使えます。それ以外は「プロファイル」タブの「ゲーム中」を使います。自動モードで有効です。',
+    "Padrao (perfil 'Em jogos')": '既定（「ゲーム中」プロファイル）',
+})
+EXTRA["ru"].update({
+    'Perfil do jogo selecionado': 'Профиль выбранной игры',
+    "Cada jogo pode usar um perfil proprio; os outros usam o perfil 'Em jogos' da aba Perfis. Vale no modo automatico.": 'Для каждой игры можно выбрать свой профиль; остальные используют профиль «В играх» со вкладки «Профили». Работает в автоматическом режиме.',
+    "Padrao (perfil 'Em jogos')": 'По умолчанию (профиль «В играх»)',
+})
