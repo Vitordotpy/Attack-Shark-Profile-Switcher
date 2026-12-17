@@ -146,6 +146,7 @@ def get_profile(info: HidInfo | None = None, attempts: int = 3) -> int | None:
 #   0x04 (56 bytes): 3,6 = angle snap  4 = ripple  7 = motion sync (left on)
 #                    8-13 = DPI stages (dpi/50 - 1)  24 = active stage (1-based)
 #   0x06 (9 bytes):  06 09 01 c FF-c 00 00 00 00, c = 1000 / polling_hz
+#                    (sent last, 0.5 s after the others - see x6_apply)
 #   0x05 (15 bytes): 3 = light effect << 4 (see X6_LED_MODES)
 #                    4 = effect speed, 5 slowest .. 1 fastest
 #                    5 = deep sleep minutes << 4 | brightness (1-8)
@@ -270,11 +271,6 @@ def x6_packets(profile: dict, stages: list[int]) -> list[bytes]:
     _x6_sum(b, 49)
     packets = [bytes(b)]
 
-    polling = profile.get("polling")
-    if polling:
-        c = 1000 // polling
-        packets.append(bytes([0x06, 0x09, 0x01, c, 0xFF - c, 0, 0, 0, 0]))
-
     resp, sleep = profile.get("key_response_ms"), profile.get("deep_sleep_min")
     if resp or sleep or profile.get("led"):
         # Light, click response and deep sleep share one report, so all three
@@ -287,6 +283,14 @@ def x6_packets(profile: dict, stages: list[int]) -> list[bytes]:
                        rgb[0], rgb[1], rgb[2], 0x01, resp // 2, 0, 0, 0, 0])
         _x6_sum(p, 10)
         packets.append(bytes(p))
+
+    # The polling rate goes last, as in the vendor app: over the 2.4 GHz link
+    # a rate change sent between the other reports was now and then ignored
+    # (measured: the mouse kept 1000 Hz after a switch to a 125 Hz profile).
+    polling = profile.get("polling")
+    if polling:
+        c = 1000 // polling
+        packets.append(bytes([0x06, 0x09, 0x01, c, 0xFF - c, 0, 0, 0, 0]))
     return packets
 
 
@@ -541,7 +545,10 @@ def x6_apply(profile: dict, stages: list[int], info: HidInfo | None = None) -> N
     with HidDevice(info) as dev:
         for i, pkt in enumerate(packets):
             if i:
-                time.sleep(0.15)        # the mouse drops reports sent back to back
+                # The vendor app's spacing. With 0.15 s the mouse silently
+                # skipped settings over the receiver even though every report
+                # was accepted; 0.5 s, polling last, held in every test.
+                time.sleep(0.5)
             # Sent at the report's own length, exactly as the vendor app does.
             # Over the 2.4 GHz receiver a report is now and then refused
             # (error 31) while the radio is busy, so retry it a few times.
