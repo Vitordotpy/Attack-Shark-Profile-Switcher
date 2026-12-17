@@ -10,6 +10,7 @@ Protocol captured from the vendor Hub - see capture/FINDINGS.md.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -182,6 +183,8 @@ X6_DEFAULTS = {
 
 import app_paths  # noqa: E402
 from i18n import _  # noqa: E402
+
+log = logging.getLogger("switcher")
 
 _CONFIG_PATH = app_paths.CONFIG_PATH
 
@@ -537,29 +540,46 @@ def x6_set_profile(profile: int, info: HidInfo) -> None:
 
 
 def x6_apply(profile: dict, stages: list[int], info: HidInfo | None = None) -> None:
-    """Send one profile's settings to the X6 right now."""
+    """Send one profile's settings to the X6 right now.
+
+    Logs one line with what was sent and how each report went, so a user's
+    log shows whether a switch the mouse did not take was refused or silently
+    ignored (the mouse cannot be read back; see ratemeter.py for checking).
+    """
     info = info or find_x6()
     if info is None:
         raise DeviceNotFound(_("Attack Shark X6 nao encontrado. O receptor ou o cabo esta conectado?"))
     packets = x6_packets(profile, stages)
-    with HidDevice(info) as dev:
-        for i, pkt in enumerate(packets):
-            if i:
-                # The vendor app's spacing. With 0.15 s the mouse silently
-                # skipped settings over the receiver even though every report
-                # was accepted; 0.5 s, polling last, held in every test.
-                time.sleep(0.5)
-            # Sent at the report's own length, exactly as the vendor app does.
-            # Over the 2.4 GHz receiver a report is now and then refused
-            # (error 31) while the radio is busy, so retry it a few times.
-            for attempt in range(3):
-                try:
-                    dev.send_feature(pkt)
-                    break
-                except HidError:
-                    if attempt == 2:
-                        raise
-                    time.sleep(0.3)
+    link = "cable" if info.product_id == 0xFA61 else "wireless"
+    led = (profile.get("led") or {}).get("mode", "-")
+    what = (f"x6 '{profile.get('name', '?')}': {profile.get('dpi')} dpi, "
+            f"{profile.get('polling') or '-'} Hz, led {led}, via {link}")
+    done = []
+    started = time.monotonic()
+    try:
+        with HidDevice(info) as dev:
+            for i, pkt in enumerate(packets):
+                if i:
+                    # The vendor app's spacing. With 0.15 s the mouse silently
+                    # skipped settings over the receiver even though every
+                    # report was accepted; 0.5 s, polling last, held in every test.
+                    time.sleep(0.5)
+                # Sent at the report's own length, exactly as the vendor app
+                # does. Over the 2.4 GHz receiver a report is now and then
+                # refused (error 31) while the radio is busy: retry it.
+                for attempt in range(3):
+                    try:
+                        dev.send_feature(pkt)
+                        done.append(f"{pkt[0]:02X} ok" + (f" (try {attempt + 1})" if attempt else ""))
+                        break
+                    except HidError as exc:
+                        if attempt == 2:
+                            done.append(f"{pkt[0]:02X} REFUSED ({exc})")
+                            raise
+                        time.sleep(0.3)
+    finally:
+        log.info("%s | %s | %.1fs", what, ", ".join(done) or "nothing sent",
+                 time.monotonic() - started)
 
 
 def profile_count() -> int:

@@ -1040,6 +1040,9 @@ class App:
         ttk.Checkbutton(bar, text=_("Acompanhar ao vivo"), variable=self.v_follow).grid(row=0, column=1, padx=8)
         ttk.Button(bar, text=_("Copiar"), style="Ghost.TButton", command=self.copy_log).grid(row=0, column=2, padx=(0, 6))
         ttk.Button(bar, text=_("Abrir pasta"), style="Ghost.TButton", command=self.open_log_folder).grid(row=0, column=3)
+        if app_paths.IS_WINDOWS:
+            self.hz_btn = ttk.Button(bar, text=_("Medir Hz"), style="Ghost.TButton", command=self.measure_hz)
+            self.hz_btn.grid(row=0, column=4, padx=(6, 0))
 
         self.log = tk.Text(c, bg="#0c0e13", fg=MUTED, insertbackground=FG, relief="flat",
                            borderwidth=0, highlightthickness=0, font=(MONO, 10),
@@ -1588,6 +1591,66 @@ class App:
         self.root.clipboard_clear()
         self.root.clipboard_append(self.log.get("1.0", "end"))
         self.status.config(text=_("Log copiado"), foreground=MUTED)
+
+    # -- polling-rate check -------------------------------------------------
+    #
+    # The X6 cannot be asked which polling rate it uses, so count its reports
+    # while the user moves it over this window (see ratemeter.py) and write
+    # the result to the log next to what the switcher last sent - a log then
+    # shows by itself whether a switch really reached the mouse.
+
+    def measure_hz(self, seconds: int = 3) -> None:
+        import ratemeter
+        if getattr(self, "_meter", None) is None:
+            self._meter = ratemeter.RateMeter()
+        self.hz_btn.state(["disabled"])
+        self._meter.start()
+        self._hz_countdown(seconds)
+
+    def _hz_countdown(self, left: int) -> None:
+        if left > 0:
+            self.status.config(text=_("Mexa o mouse sem parar sobre esta janela... {n}", n=left),
+                               foreground=AMBER)
+            self.root.after(1000, self._hz_countdown, left - 1)
+            return
+        res = self._meter.result()
+        self.hz_btn.state(["!disabled"])
+        if res["hz"] is None:
+            self.status.config(text=_("Nao deu para medir: mexa o mouse sobre esta janela durante a contagem"),
+                               foreground=RED)
+            return
+        info = None
+        try:
+            info = sharkctl.find_x6()
+        except Exception:   # noqa: BLE001 - only for the log line
+            pass
+        link = "-" if info is None else ("cable" if info.product_id == 0xFA61 else "wireless")
+        sent = self._last_sent_hz()
+        verdict = "" if sent is None else ("  (matches the last switch)" if sent == res["hz"]
+                                           else f"  (MISMATCH: last switch sent {sent} Hz)")
+        line = (f"{time.strftime('%Y-%m-%d %H:%M:%S')}  INFO    measured polling rate: {res['hz']} Hz "
+                f"({res['rate']} reports/s, via {link}){verdict}\n")
+        try:
+            with open(LOG_PATH, "a", encoding="utf-8") as handle:
+                handle.write(line)
+        except OSError:
+            pass
+        if sent is not None and sent != res["hz"]:
+            self.status.config(text=_("Mouse em {hz} Hz, mas o perfil atual pede {want} Hz (anotado no log)",
+                                      hz=res["hz"], want=sent), foreground=RED)
+        else:
+            self.status.config(text=_("Mouse em {hz} Hz (anotado no log)", hz=res["hz"]), foreground=GREEN)
+
+    def _last_sent_hz(self) -> int | None:
+        """The polling rate of the last profile the switcher sent, from the log."""
+        import re
+        try:
+            with open(LOG_PATH, encoding="utf-8", errors="replace") as handle:
+                handle.seek(max(0, os.path.getsize(LOG_PATH) - 200_000))
+                found = re.findall(r"x6 '.*?': \S+ dpi, (\d+) Hz", handle.read())
+        except OSError:
+            return None
+        return int(found[-1]) if found else None
 
     def open_log_folder(self) -> None:
         folder = os.path.dirname(LOG_PATH)

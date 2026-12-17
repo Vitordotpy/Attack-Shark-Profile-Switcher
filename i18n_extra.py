@@ -980,3 +980,25 @@ EXTRA["ru"].update({
     "Cada jogo pode usar um perfil proprio; os outros usam o perfil 'Em jogos' da aba Perfis. Vale no modo automatico.": 'Для каждой игры можно выбрать свой профиль; остальные используют профиль «В играх» со вкладки «Профили». Работает в автоматическом режиме.',
     "Padrao (perfil 'Em jogos')": 'По умолчанию (профиль «В играх»)',
 })
+# added in 2.7.1
+EXTRA["zh"].update({
+    'Medir Hz': '测量 Hz',
+    'Mexa o mouse sem parar sobre esta janela... {n}': '请在此窗口上持续移动鼠标... {n}',
+    'Nao deu para medir: mexa o mouse sobre esta janela durante a contagem': '无法测量：倒计时期间请在此窗口上移动鼠标',
+    'Mouse em {hz} Hz, mas o perfil atual pede {want} Hz (anotado no log)': '鼠标为 {hz} Hz，但当前配置要求 {want} Hz（已记入日志）',
+    'Mouse em {hz} Hz (anotado no log)': '鼠标为 {hz} Hz（已记入日志）',
+})
+EXTRA["ja"].update({
+    'Medir Hz': 'Hz を測定',
+    'Mexa o mouse sem parar sobre esta janela... {n}': 'このウィンドウの上でマウスを動かし続けてください... {n}',
+    'Nao deu para medir: mexa o mouse sobre esta janela durante a contagem': '測定できません: カウント中にこのウィンドウの上でマウスを動かしてください',
+    'Mouse em {hz} Hz, mas o perfil atual pede {want} Hz (anotado no log)': 'マウスは {hz} Hz ですが、現在のプロファイルは {want} Hz です（ログに記録）',
+    'Mouse em {hz} Hz (anotado no log)': 'マウスは {hz} Hz（ログに記録）',
+})
+EXTRA["ru"].update({
+    'Medir Hz': 'Измерить Гц',
+    'Mexa o mouse sem parar sobre esta janela... {n}': 'Двигайте мышь над этим окном не останавливаясь... {n}',
+    'Nao deu para medir: mexa o mouse sobre esta janela durante a contagem': 'Не удалось измерить: двигайте мышь над этим окном во время отсчёта',
+    'Mouse em {hz} Hz, mas o perfil atual pede {want} Hz (anotado no log)': 'Мышь на {hz} Гц, а текущий профиль требует {want} Гц (записано в журнал)',
+    'Mouse em {hz} Hz (anotado no log)': 'Мышь на {hz} Гц (записано в журнал)',
+})

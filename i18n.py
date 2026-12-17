@@ -635,4 +635,10 @@ CATALOG: dict[str, tuple[str, ...]] = {
     'Perfil do jogo selecionado': ('Perfil do jogo selecionado', 'Profile for the selected game', 'Perfil del juego seleccionado'),
     "Cada jogo pode usar um perfil proprio; os outros usam o perfil 'Em jogos' da aba Perfis. Vale no modo automatico.": ("Cada jogo pode usar um perfil próprio; os outros usam o perfil 'Em jogos' da aba Perfis. Vale no modo automático.", "Each game can have its own profile; the others use the 'In games' profile from the Profiles tab. Applies in automatic mode.", "Cada juego puede tener su propio perfil; los demás usan el perfil 'En juegos' de la pestaña Perfiles. Vale en modo automático."),
     "Padrao (perfil 'Em jogos')": ("Padrão (perfil 'Em jogos')", "Default ('In games' profile)", "Predeterminado (perfil 'En juegos')"),
+    # added in 2.7.1
+    'Medir Hz': ('Medir Hz', 'Measure Hz', 'Medir Hz'),
+    'Mexa o mouse sem parar sobre esta janela... {n}': ('Mexa o mouse sem parar sobre esta janela... {n}', 'Keep moving the mouse over this window... {n}', 'Mueve el ratón sin parar sobre esta ventana... {n}'),
+    'Nao deu para medir: mexa o mouse sobre esta janela durante a contagem': ('Não deu para medir: mexa o mouse sobre esta janela durante a contagem', 'Could not measure: move the mouse over this window during the countdown', 'No se pudo medir: mueve el ratón sobre esta ventana durante la cuenta'),
+    'Mouse em {hz} Hz, mas o perfil atual pede {want} Hz (anotado no log)': ('Mouse em {hz} Hz, mas o perfil atual pede {want} Hz (anotado no log)', 'Mouse at {hz} Hz, but the current profile asks for {want} Hz (written to the log)', 'Ratón a {hz} Hz, pero el perfil actual pide {want} Hz (anotado en el log)'),
+    'Mouse em {hz} Hz (anotado no log)': ('Mouse em {hz} Hz (anotado no log)', 'Mouse at {hz} Hz (written to the log)', 'Ratón a {hz} Hz (anotado en el log)'),
 }

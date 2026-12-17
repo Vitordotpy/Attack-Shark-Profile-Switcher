@@ -144,8 +144,11 @@ sete abas:
   programa guarda as teclas e o tempo entre elas. Dá para ajustar a espera de
   cada passo e como a macro toca (N vezes por clique, até apertar uma tecla ou
   enquanto segurar o botão), e **Enviar para o mouse**.
-- **Logs**: atividade do programa ao vivo, colorida (trocas de perfil, jogos
-  detectados, avisos e erros).
+- **Logs**: atividade do programa ao vivo, colorida (trocas de perfil com o
+  que foi enviado ao mouse, jogos detectados, avisos e erros). No X6, o botão
+  **Medir Hz** mede a taxa real do mouse: clique e mexa o mouse sobre a janela
+  por 3 segundos. O resultado vai para o log, comparado com o que a última
+  troca de perfil mandou.
 - **Sobre**: versão instalada, **Verificar agora** e **Atualizar agora**, a
   opção de verificar atualizações sozinho, o **idioma** e links do projeto.
 
@@ -361,6 +364,8 @@ conhecimento técnico:
 - **❓ Dúvida**: como fazer alguma coisa.
 
 O que mais ajuda num problema é o conteúdo da aba **Logs** (botão **Copiar**).
+Se os Hz parecem não ter trocado, clique antes em **Medir Hz** na aba Logs: a
+medição fica registrada no log junto com a troca.
 O botão **Relatar um problema**, na aba **Sobre**, abre essa página direto.
 
 ## Créditos

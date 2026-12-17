@@ -400,8 +400,9 @@ class Switcher:
         return True
 
     def _reassert(self) -> None:
-        """Quietly re-send the applied profile (see _apply)."""
+        """Re-send the applied profile (see _apply)."""
         self.reassert -= 1
+        log.info("re-sending Profile %d (safety copy)", self.applied)
         try:
             sharkctl.set_profile(self.applied, self.device)
         except (HidError, ValueError) as exc:
